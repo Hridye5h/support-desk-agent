@@ -26,7 +26,7 @@ inbox message the agent runs four steps, in order:
 
 1. **Retrieve.** BM25 keyword search over every stored chunk, scoring title and
    body together, returning the top three plus a *coverage* figure: the fraction
-   of the question's meaningful terms that appear anywhere in the knowledge base.
+   of the question's meaningful terms that appear in the three chunks it returns.
 2. **Classify.** Category, urgency, sentiment, and the classifier's confidence.
 3. **Draft.** A reply composed only from the retrieved chunks, returning the ids
    it used and its confidence that they answer the question.

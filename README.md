@@ -205,7 +205,9 @@ Four steps, in `lib/agent/pipeline.ts`, in this order:
 1. **Retrieve** — BM25 keyword ranking over `kb_chunks` (`lib/agent/retrieve.ts`),
    scoring each chunk's document title alongside its body. Returns the top 3 plus
    a **coverage** score: the share of the question's content words that appear in
-   the knowledge base. Not embeddings — no API key, fully deterministic, ~30
+   the chunks it actually returns — not in the whole knowledge base, because a
+   term only found in a chunk the agent never sees did not help it. Not
+   embeddings — no API key, fully deterministic, ~30
    lines. This runs first, and without the model, so a reviewer still gets the
    relevant excerpts even when the provider fails.
 2. **Classify** — category, urgency, sentiment, and the provider's own confidence
