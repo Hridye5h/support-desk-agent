@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { asc, desc, eq, inArray } from "drizzle-orm";
@@ -25,7 +27,11 @@ const ROLE_STYLES = {
   human: "border-emerald-200 bg-emerald-50",
 } as const;
 
-async function loadThread(threadId: string) {
+/**
+ * Wrapped in React's `cache` so that generateMetadata and the page body share
+ * a single set of queries within one request instead of running them twice.
+ */
+const loadThread = cache(async (threadId: string) => {
   const db = getDb();
 
   const [thread] = await db
@@ -76,6 +82,39 @@ async function loadThread(threadId: string) {
     citedIds,
     citedChunks: new Map(citedRows.map((row) => [row.id, row])),
   };
+});
+
+/**
+ * Gives the browser tab the thread's subject, and raises notFound() early.
+ *
+ * A note on what this does NOT fix, because I tried it for that reason: an
+ * unknown thread id renders the correct "No such thread" page but the HTTP
+ * status is 200, not 404. This page streams (verified: the response carries
+ * Transfer-Encoding: chunked), so the status line is already on the wire before
+ * any database lookup finishes. Moving the lookup here did not change it, and
+ * neither did removing loading.tsx or force-dynamic — all three measured with
+ * curl -D. A genuinely unmatched URL still returns a real 404. Recorded in
+ * docs/ARCHITECTURE.md under known limits.
+ *
+ * A database failure must NOT be turned into a 404, so it is swallowed here and
+ * left to the page body, which renders DbErrorNotice.
+ */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+
+  let data: Awaited<ReturnType<typeof loadThread>> | undefined;
+  try {
+    data = await loadThread(id);
+  } catch {
+    return { title: "Thread — Support Desk Agent" };
+  }
+
+  if (data === null) notFound();
+  return { title: `${data.thread.subject} — Support Desk Agent` };
 }
 
 export default async function ThreadPage({
