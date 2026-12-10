@@ -1,0 +1,112 @@
+# Architecture
+
+How the Support Desk Agent is put together, and where to change it.
+
+## Request walkthrough: "Run agent" → a `drafts` row exists
+
+1. **`components/RunAgentButton.tsx` → `run()`** — `fetch("POST /api/threads/<id>/run")`.
+   No optimistic UI; it waits for the real response.
+2. **`app/api/threads/[id]/run/route.ts` → `POST()`** — awaits `params` (App Router
+   params are a Promise), calls `runAgentOnThread(id)`, maps a thrown error to a 400.
+3. **`lib/agent/run.ts` → `runAgentOnThread()`** — the only function that writes agent
+   output:
+   - `getDb()` (`db/index.ts`) — Neon HTTP client, throws a readable error if
+     `DATABASE_URL` is missing.
+   - `SELECT` the thread. **Refuses if `status === "answered"`** — re-running would
+     rewind the thread while `answeredAt` stayed set, corrupting handle time.
+   - `SELECT` the most recent `role = "customer"` message.
+   - `loadKbChunks(db)` — `kb_chunks ⨝ kb_documents`, so each chunk carries its
+     document title.
+   - `getLlm()` (`lib/llm.ts`) — reads `LLM_PROVIDER`, dynamically imports
+     `mockProvider()` or `anthropicProvider()`. Defaults to `MOCK`.
+   - `runPipeline({...})`.
+4. **`lib/agent/pipeline.ts` → `runPipeline()`** — the four steps, with no database
+   access at all:
+   1. `retrieve(query, chunks)` (`lib/agent/retrieve.ts`) → `tokenize()` / `stem()`
+      (`lib/agent/tokenize.ts`), BM25 over `title + "\n" + content`, returns the top
+      `RETRIEVAL.topK` chunks plus a **`coverage`** ratio.
+   2. `llm.classify()` → in MOCK: `classifyCategory()` → `classifyUrgency()` →
+      `classifySentiment()` → `classificationSchema.parse()`.
+      In ANTHROPIC: `client.messages.parse()` with `zodOutputFormat`.
+   3. `llm.draft()` → in MOCK: `bestSentence()` per retrieved chunk, then
+      `draftSchema.parse()`. Citations are the ids of chunks it actually quoted.
+   4. `applyGate()` (`lib/agent/gate.ts`) — `RISK_RULES` first, then the three
+      `GATE_THRESHOLDS` floors. Returns `{ needsHuman, reason, trippedBy }`.
+   - Any provider throw is **caught here** and turned into an escalation
+     (`trippedBy: "provider"`), never a 500.
+   - `confidence` = mean of the classifier's and the draft's own scores.
+5. **Back in `runAgentOnThread()`** — `INSERT` a `drafts` row (body, confidence,
+   `needs_human`, reason, `citations`, provider, latency), then `UPDATE` the thread's
+   status to `drafted` or `needs_human` plus its category/urgency/sentiment.
+6. **`RunAgentButton` calls `router.refresh()`** — `app/inbox/[id]/page.tsx` →
+   `loadThread()` re-reads Postgres, resolves `drafts.citations` with
+   `inArray(kbChunks.id, citedIds)`, and `components/CitationList.tsx` renders the
+   **stored chunk text**.
+
+## Request walkthrough: "Approve & send" → a `messages` row exists
+
+1. **`components/DraftReview.tsx`** → `POST /api/drafts/<id>/approve` with the textarea
+   contents.
+2. **`app/api/drafts/[id]/approve/route.ts` → `POST()`** → `approveDraft(id, body)`.
+3. **`lib/review.ts` → `approveDraft()`** — rejects a non-`pending` draft, then compares
+   the submitted text with `drafts.body`. The **server** decides whether this was an
+   edit; the client cannot claim it.
+   - `INSERT` a `messages` row, `role = "agent"` if unchanged, `"human"` if edited.
+   - `UPDATE` the draft to `approved` / `edited`, storing `finalBody`. `drafts.body`
+     is never overwritten, so you can always see how far the human moved the wording.
+   - `UPDATE` the thread to `answered` and set `answeredAt`.
+
+`rejectDraft()` is the mirror image: it writes **no** message, records a
+`resolutionNote`, and sends the thread back to `needs_human`.
+
+## Where to change what
+
+Every row is one file. Agent behaviour is data in `lib/config.ts`; the modules under
+`lib/agent/` hold logic and no literals.
+
+| Change | File | What to edit |
+| --- | --- | --- |
+| Add a ticket category | `lib/config.ts` | Append to `CATEGORIES`, then add its entry to `CATEGORY_RULES` (`label`, `priority`, `keywords`). `Record<Category, …>` makes forgetting the second step a **compile error**. Then `npm run db:generate && npm run db:migrate` — the Postgres enum needs it. |
+| Change the escalation threshold | `lib/config.ts` | `GATE_THRESHOLDS` — `minCoverage`, `minClassificationConfidence`, `minDraftConfidence`. |
+| Add a risk rule (e.g. escalate chargebacks) | `lib/config.ts` | Append a `{ id, keywords, reason }` to `RISK_RULES`. The `reason` is shown verbatim to the reviewer, so write a sentence. |
+| Change how KB text is chunked | `lib/config.ts` *or* `lib/chunk.ts` | Chunk **size**: `CHUNKING.maxChars`. Chunking **algorithm**: `chunkDocument()`. |
+| Swap the LLM provider | `.env.local` | `LLM_PROVIDER=MOCK` or `ANTHROPIC` — no code change. Model: `ANTHROPIC_MODEL`. |
+| Add a *new* provider | `lib/providers/<name>.ts` + `lib/llm.ts` | Implement `classify` and `draft` returning the zod-validated types, then add one branch to `getLlm()`. This is the only two-file change on the list, and the second file is one line. |
+| Retrieval breadth / BM25 tuning | `lib/config.ts` | `RETRIEVAL.topK`, `bm25K1`, `bm25B`. |
+| Classifier confidence steps | `lib/config.ts` | `CLASSIFIER_CONFIDENCE_BY_HITS`, `DRAFT_CONFIDENCE`. |
+| Urgency / sentiment wording signals | `lib/config.ts` | `HIGH_URGENCY_KEYWORDS`, `PROBLEM_KEYWORDS`, `SENSITIVE_KEYWORDS`, `NEGATIVE_KEYWORDS`, `POSITIVE_KEYWORDS`, `NEVER_LOW_URGENCY`. |
+| Prompts sent to a real model | `lib/agent/prompts.ts` | `CLASSIFY_SYSTEM`, `DRAFT_SYSTEM`, and the two user-prompt builders. MOCK does not use these. |
+| Status pill colours / wording | `components/StatusBadge.tsx` | Presentation only — kept out of `lib/config.ts` on purpose. |
+
+## Known limits
+
+Things deliberately not built, and why.
+
+- **Retrieval is BM25, not embeddings.** No API key, fully deterministic, ~30 lines.
+  It matches words, not meaning: *"my grinder is knackered"* retrieves nothing where
+  *"broken"* would. That failure escalates rather than hallucinating, which is the
+  acceptable version of it — but it is a real limit, not a design triumph.
+- **`MOCK` is not a language model.** It is a keyword classifier plus an extractive
+  composer. It exists so the live URL and the evals work with zero secrets. Judge the
+  agent's *quality* under `LLM_PROVIDER=ANTHROPIC`; judge its *plumbing* under MOCK.
+- **The eval set is 8 self-authored cases.** I wrote the MOCK rules and the cases in
+  the same session, so 8/8 measures internal consistency, not capability. The coverage
+  floor is only pinned to the band 0.25–0.38 by those cases and sits at 0.30.
+- **No auth, no multi-tenancy.** One fictional business, a demo-mode banner, nothing
+  gated. Adding tenants would mean an `org_id` on every table and a session layer.
+- **The whole knowledge base is loaded into memory on every agent run.** Fine at tens
+  of chunks; at thousands the BM25 belongs in Postgres (`tsvector`) instead.
+- **`run-new` is synchronous and sequential.** Fifteen threads inside one request. A
+  real deployment needs a queue; the Neon HTTP driver also makes parallelism a
+  rate-limit risk rather than a win.
+- **No interactive transactions.** The Neon HTTP driver does not support them, so
+  `scripts/seed.ts`, `createThreadAndRunAgent()` and `addKbDocument()` are multi-step
+  and not atomic. Each is written so a partial failure leaves recoverable state (the
+  thread exists at `new` and can be re-run) rather than silent corruption.
+- **Re-running the agent inserts another draft** instead of superseding the old one.
+  The history of what it proposed is part of the honest record; the UI shows the latest.
+- **No automated tests beyond `npm run evals:local`.** That script is the regression
+  gate. There are no unit tests for `tokenize()` or `chunkDocument()`, which is the
+  first thing I would add with more time.
+- **Metrics and Evals pages are not built** (Phases 5 and 6). Their routes exist so the
+  nav works and each says plainly that it is not built. No placeholder numbers anywhere.

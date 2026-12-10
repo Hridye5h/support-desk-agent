@@ -348,3 +348,148 @@ feat(api): endpoints to run the agent on one thread or all new threads
 feat(ui): run-agent buttons and the draft card on the Inbox
 test(evals): local eval runner that needs no database and no API key
 ```
+
+---
+
+## Entry #3 — Config consolidation, ARCHITECTURE.md, verifiable citations, Phases 3 and 4
+
+**Timestamp:** 2026-12-10
+
+### My prompt (verbatim)
+
+```text
+## A. Write `docs/ARCHITECTURE.md` (keep it under 150 lines)
+- A request walkthrough: what happens, file by file, from "user clicks Run agent" to "a draft row exists". Name the actual functions in order.
+- A "where to change what" table. One row per likely live-interview change, with the ONE file and function to touch:
+  - add a new ticket category
+  - change the confidence threshold for escalation
+  - add a new risk rule (e.g. escalate anything mentioning a chargeback)
+  - change how KB text is chunked
+  - swap the LLM provider
+- If any of those is currently a multi-file change, refactor it now so it isn't. Thresholds and rules go in one config module, not scattered as literals.
+- A short "known limits" section — things we deliberately didn't build and why. Honesty scores here.
+
+## B. Citations must be verifiable in the UI
+A draft that claims citations but doesn't let you inspect them is indistinguishable from a hallucination. In the thread detail view, each citation is clickable and reveals the exact stored chunk text it came from. This is the moment that proves the agent is grounded, so build it properly.
+
+## Then phases 3 and 4
+Phase 3 — thread detail page: full message history, the agent's draft with its classification, confidence, citations, and the escalation reason when present. Approve / edit-then-approve / reject. Approve writes a real `messages` row and flips the thread to `answered`. Plus the new-message form, so I can type a fresh customer question in the demo and watch it go end to end.
+
+Phase 4 — Knowledge page: paste KB text, chunk it, store it. A doc added through the UI must be citable by the agent on the very next run. Show the chunk count after ingest so it's visibly real.
+
+## Rules still in force
+- Append to `docs/AI_SESSION_LOG.md` as you go.
+- Every state is real: loading, empty, and error states included. No fake numbers anywhere.
+- Prefer readable over clever. I have to explain every line out loud.
+- At the end, give me the commands to redeploy to production, and tell me exactly what I should click through on the live URL to confirm phases 3–4 work there — not just locally.
+```
+
+### What I did
+
+**A — the config refactor came first**, because four of the five requested changes were
+genuinely multi-file before it. Created `lib/config.ts` and deleted `lib/vocab.ts` and
+`lib/types.ts`, folding both into it. Then `docs/ARCHITECTURE.md` (112 lines).
+
+**B — citations.** `components/CitationList.tsx` renders one expandable entry per cited
+id; expanding shows the exact stored `kb_chunks.content`, looked up by id from Postgres
+on that request.
+
+**Phase 3** — thread detail page, approve / edit-then-approve / reject, new-message form.
+**Phase 4** — Knowledge page: paste, chunk, store, with the real chunk count reported back.
+
+### Files touched
+
+| File | Why |
+| --- | --- |
+| `lib/config.ts` | **New.** Every knob: taxonomy, category rules, keyword lists, gate thresholds, risk rules, retrieval params, chunk size, provider defaults. Imports nothing. |
+| `lib/vocab.ts`, `lib/types.ts` | **Deleted**, folded into `lib/config.ts`. |
+| `db/schema.ts` | Enums read from `lib/config.ts`; added `drafts.resolution_note`. |
+| `drizzle/0001_draft_resolution_note.sql` | **New migration.** One `ALTER TABLE`. |
+| `lib/agent/gate.ts` | Now pure logic; thresholds and risk rules come from config. Added `trippedBy`. |
+| `lib/agent/retrieve.ts`, `lib/chunk.ts` | BM25 params, `topK` and chunk size from config. |
+| `lib/providers/mock.ts` | All keyword lists and confidence numbers now from config. |
+| `lib/providers/anthropic.ts`, `lib/llm.ts`, `lib/agent/prompts.ts`, `lib/agent/pipeline.ts`, `seed/eval-cases.ts` | Import rewiring. |
+| `lib/review.ts` | **New.** `approveDraft()`, `rejectDraft()` — the only place a draft becomes a sent reply. |
+| `lib/inbox.ts` | **New.** `createThreadAndRunAgent()` + zod validation. |
+| `lib/kb.ts` | **New.** `addKbDocument()` — chunks with the same `chunkDocument()` the seed uses. |
+| `app/api/drafts/[id]/approve/route.ts`, `.../reject/route.ts`, `app/api/threads/route.ts`, `app/api/kb/documents/route.ts` | **New.** Thin routes over those modules. |
+| `app/inbox/[id]/page.tsx` | **New.** Full history, agent output, inspectable citations, review panel. |
+| `app/inbox/new/page.tsx`, `components/NewMessageForm.tsx` | **New.** A fresh question, end to end. |
+| `app/knowledge/page.tsx`, `components/KbIngestForm.tsx` | **New** / replaced the not-built placeholder. |
+| `components/CitationList.tsx`, `components/DraftReview.tsx`, `components/StatusBadge.tsx`, `components/LoadingRows.tsx` | **New.** |
+| `components/DraftCard.tsx` | **Deleted** — superseded by the detail page. |
+| `app/inbox/loading.tsx`, `app/inbox/[id]/loading.tsx`, `app/knowledge/loading.tsx`, `app/error.tsx`, `app/not-found.tsx` | **New.** Real loading / error / not-found states. |
+| `app/inbox/page.tsx` | Rows link to the detail page; compact draft summary instead of the full card. |
+| `lib/format.ts` | Added `absoluteTime()` and `duration()`. |
+| `docs/ARCHITECTURE.md` | **New.** |
+
+### Decisions and tradeoffs
+
+- **`Record<Category, CategoryRule>` is why "add a category" is one file.** Appending to
+  `CATEGORIES` without adding the rule is a **compile error**, not a runtime surprise. A
+  category still needs `npm run db:generate && npm run db:migrate` because it is a
+  Postgres enum — the table in ARCHITECTURE.md says so rather than pretending otherwise.
+- **Category matching priority is an explicit `priority` field, not array order.** The
+  `CATEGORIES` array order *is* the Postgres enum order, so reordering it would be a
+  migration. Matching order and storage order had to stop being the same thing.
+- **"Swap the provider" is zero files** (an env var). "Add a *new* provider" is two —
+  a new file plus one branch in `getLlm()`. I could have hidden that behind a registry in
+  config, but config would then have to import every provider, which would pull the
+  Anthropic SDK into the bundle even in MOCK mode. One honest line in a table beat that.
+- **Refactor verified as behaviour-preserving, not assumed:** `npm run evals:local` is
+  still 8/8 on all three axes, and `drizzle-kit generate` reported "No schema changes"
+  before I added `resolution_note`.
+- **`drafts.body` is never overwritten.** What the agent proposed stays; what the human
+  sent goes in `finalBody`. You can always see how far the human had to move the wording.
+- **The server decides whether a draft was edited**, by comparing submitted text with
+  `drafts.body`. The client cannot claim "I didn't change it" — attribution of the stored
+  `messages` row (`agent` vs `human`) depends on it, and the metrics page will count that.
+- **Rejecting writes no `messages` row**, because nothing was sent. It records a
+  `resolutionNote` and returns the thread to `needs_human`. That needed the new column:
+  I did not want to overwrite the gate's own `needsHumanReason`, since both are part of
+  the record.
+- **Rejecting is two-step.** The button reveals a note field and a confirm. Not a
+  confirmation dialog for its own sake — it exists because the reason is stored.
+- **`createThreadAndRunAgent()` saves the thread before running the agent**, and returns
+  `agentRan: false` with the error if the agent fails. The Neon HTTP driver has no
+  interactive transactions, so this is the honest shape: the customer's message is never
+  lost because the model had a bad minute, and the form says exactly what happened.
+- **A citation that points at a deleted chunk is rendered as a red "no longer in the
+  knowledge base" row**, not silently dropped. Silently dropping it would make a broken
+  citation look like a correct one.
+- **Loading skeletons are shapes, never digits.** A skeleton showing numbers would be
+  inventing data, however briefly.
+- **`app/error.tsx` shows the real error message and the server digest.** The only people
+  looking at this app are me and a grader; a friendly lie would cost me the debugging.
+
+### Verified, and what I could not verify
+
+Verified locally: `tsc --noEmit` clean, `next build` clean with all 14 routes registered,
+`npm run evals:local` 8/8, and a `next start` smoke test — `/inbox`, `/inbox/new`,
+`/knowledge`, `/metrics`, `/evals` all 200; the form fields render; every write endpoint
+returns a clean **400 with a JSON error**, never an unhandled 500.
+
+**Honestly: I have not exercised any database-dependent flow.** There is no
+`DATABASE_URL` on this machine, so approve, edit, reject, thread creation and KB ingest
+have been type-checked, built and reasoned about but **not run against Postgres**. The
+click-through list at the end of my reply is exactly the set of things that needs a real
+database to prove, and it is for you to run.
+
+One thing I got wrong mid-check and corrected: I saw `/inbox/thr_nope` return HTTP 200
+and took it for a bug in the `notFound()` path. It is not — with no database the page
+correctly renders the "can't read from the database" notice, and 200 is right for that.
+The string I had grepped for was the not-found boundary markup that Next ships in the
+same payload. The genuine 404 path still needs a database to test.
+
+### Commits in this entry
+
+```
+refactor(config): one module for every agent knob
+feat(db): record how a human resolved a draft (migration 0001)
+feat(review): approve, edit-then-approve, and reject a draft
+feat(inbox): thread detail page with inspectable citations
+feat(inbox): new customer message form, end to end
+feat(knowledge): paste, chunk and store knowledge-base documents
+feat(ui): real loading, error and not-found states
+docs: ARCHITECTURE.md with a request walkthrough and where-to-change-what
+```
