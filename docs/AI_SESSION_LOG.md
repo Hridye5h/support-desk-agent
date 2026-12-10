@@ -493,3 +493,202 @@ feat(knowledge): paste, chunk and store knowledge-base documents
 feat(ui): real loading, error and not-found states
 docs: ARCHITECTURE.md with a request walkthrough and where-to-change-what
 ```
+
+---
+
+## Entry #4 — Verification against Postgres, then Phases 5 and 6
+
+**Timestamp:** 2026-12-10
+
+### My prompt (verbatim)
+
+```text
+Two corrections before you start.
+
+1. **Deployment is automatic now.** The repo is connected to Vercel; every push to main deploys itself. Never run `npx vercel --prod` — it isn't logged in and isn't needed. "Deploy" = commit and push.
+
+2. **You now have a database.** `.env.local` exists with a live Neon DATABASE_URL, and migration 0001 is applied. So the "I could not verify" list from last time is no longer acceptable: approve, edit-then-approve, reject, new-thread creation, KB ingest and the /inbox/thr_nope 404 are all runnable locally. Before you write phases 5–6, exercise every one of those flows against Postgres and tell me what you found. If a flow is broken, fixing it comes before any new feature.
+
+## Phase 5 — Metrics
+Real SQL aggregates over the actual tables. Volume by category, % auto-draftable, % escalated, median handle time. Rules:
+- Every number traces to a query you can point at. No computed-in-React fakery, no hardcoded anything.
+- An empty database shows "no data yet", not zeros — zero and unknown are different claims.
+- Show the denominator next to every percentage. "83% auto-draftable" over 6 threads is a different statement than over 600, and a metrics page that hides n is lying by omission.
+
+## Phase 6 — Evals (this is the differentiator, give it the most care)
+- A "Run evals" button that executes the committed labeled set and writes `eval_runs` + per-case `eval_results`.
+- A scoreboard: current score per axis, and run history so a regression is visible as a drop over time.
+- Per-case detail: which case failed, what was expected, what the agent actually produced, and why the grader scored it that way. A failing case must be diagnosable from the page alone.
+
+## The honesty panel — build this into the Evals page itself
+You told me the 8/8 is weak evidence because you authored both the MOCK rules and the eval set in the same session, and that the coverage floor is only pinned to 0.25–0.38 by 8 cases. Put that on the page, in plain words, next to the score. Not buried in the README — on the page, where anyone reading the number also reads what it's worth.
+
+A metrics page that states the limits of its own metric is the most senior thing in this whole project. Most candidates ship a green checkmark. Make the caveat specific and quantified, not a humble disclaimer.
+
+## Rules still in force
+- Append to docs/AI_SESSION_LOG.md.
+- No fake numbers, no placeholder UI, real loading/empty/error states.
+- Readable over clever — I explain every line out loud in an interview.
+- Commit in honest slices, then push (which deploys).
+- End with what you verified against Postgres, and what you did not.
+```
+
+### What the verification found
+
+First, an environment detour worth recording. The database would not connect:
+`fetch failed`, while `curl` reached the same host fine. Cause: this machine
+routes through an HTTP proxy (`HTTPS_PROXY` is set) and Node's built-in `fetch`
+ignores proxy environment variables, so the Neon HTTP driver timed out at
+connect. Fixed by running my own commands with `NODE_USE_ENV_PROXY=1`. This is
+**my sandbox only** — nothing was committed for it and nothing changed in the
+app, which is why `npm run db:migrate` worked for you without it.
+
+Then I wrote a throwaway harness that drives every flow over HTTP against a
+production build and asserts the resulting **rows**, not the HTML. Result:
+**34 of 35 checks passed.** Verified against Postgres:
+
+- **Approve as written** → thread `answered` with `answered_at` set, draft
+  `approved`, one new `messages` row with `role=agent`, `final_body` equal to
+  the agent's body.
+- **Edit then approve** → draft `edited`, message `role=human`, `drafts.body`
+  **not** overwritten, `final_body` holding the edited text, the sent message
+  equal to `final_body`, and `resolution_note` recording that a human edited it.
+- **Reject** → draft `rejected`, note stored verbatim, **no** message row
+  written, thread back to `needs_human`, `answered_at` still null.
+- **Guards** → approving an already-approved draft returns 400; re-running the
+  agent on an answered thread returns 400; invalid form posts return 400 with a
+  readable message instead of a 500.
+- **New thread via the form** → thread created, classified (`shipping` / `low`),
+  draft row with 3 citations and confidence 0.885.
+- **KB ingest** → document row created, and the chunk count the API reported
+  equals the number of rows actually in `kb_chunks`.
+- **A doc added through the UI is citable on the very next run** → I ingested a
+  gift-card policy, then asked "Do your gift cards expire, and can I use one on
+  a subscription?" and the draft cited 2 chunks from that brand-new document.
+- **Citations are really resolved from storage** → the thread page contains the
+  cited chunk's exact stored text and its `kb_chunks.id`.
+
+**The one failure was real, and it was the 404.** `/inbox/thr_doesnotexist`
+returns HTTP **200**. I had flagged this in the previous session and then
+talked myself out of it, because with no `DATABASE_URL` the page correctly
+rendered the database-error notice instead. With a database it reproduces every
+time. I was wrong to drop it.
+
+Root cause, measured rather than guessed: the route **streams**. The response
+carries `Transfer-Encoding: chunked`, so the 200 status line is already on the
+wire before the lookup finishes; a genuinely unmatched URL returns a real 404
+with a `Content-Length`. I tested three fixes and measured each with
+`curl -D`: removing `loading.tsx` (still 200), removing `force-dynamic` (still
+200), and moving the lookup into `generateMetadata`, which is awaited before
+streaming begins (still 200). I kept the `generateMetadata` lookup for the page
+title, added a segment-local not-found page with a message explaining the real
+cause, corrected the comment in the code to say what I actually measured, and
+recorded it in `docs/ARCHITECTURE.md`. **It is not fixed.**
+
+Two harness assertions also failed and were my mistakes, not the app's: React
+emits `<!-- -->` between adjacent text nodes, so `8/8` arrives in the HTML as
+`8<!-- -->/<!-- -->8`. The page renders correctly; the harness now strips those
+separators before matching.
+
+### Phase 5 — Metrics
+
+`lib/metrics.ts` holds each aggregate as a named query constant, executed with
+`sql.raw` and **rendered on the page** from the same constant, so the SQL shown
+can never drift from the SQL run. Verified every figure against the database by
+hand: 12/17 auto-draftable (71%), 5/17 escalated (29%), median handle time over
+2 answered threads.
+
+- `distinct on (thread_id) order by created_at desc` for the automation rate.
+  Re-running the agent inserts a new draft, so counting all drafts would let one
+  re-run move the number. Only the latest draft per thread counts.
+- `percentile_cont` in Postgres, not sorting in JS. It returns NULL on an empty
+  set and that NULL is preserved to the page, so it says "no data yet" rather
+  than claiming a median of zero.
+- Every percentage carries its denominator, and the escalation card states how
+  many points one thread is worth at the current n.
+- The handle-time card says outright that seeded threads have backdated
+  `created_at`, so for those it measures the age of a seeded message.
+
+### Phase 6 — Evals
+
+- **One grader.** `lib/evals/grade.ts` is now the only implementation of the
+  three axes, used by the button **and** by `npm run evals:local`. It had lived
+  inside the CLI script; the comment claiming it was shared would have been a
+  lie, so I moved it and re-ran: still 8/8.
+- **Migration 0002** adds `draft_body`, `coverage`, `confidence`,
+  `missing_keywords` and `gate_reason` to `eval_results`. "Diagnosable from the
+  page alone" is not possible without them.
+- **Run history** compares each run with the one below it. Verified with a
+  **real regression**: setting the coverage floor to 0.90 dropped escalation
+  from 8/8 to **3/8** and the table showed "−5 regression"; reverting it and
+  running again showed "+5". Both are genuine `eval_runs` rows. I then reverted
+  `lib/config.ts` (confirmed with `git diff`) and reseeded.
+- **Determinism checked**, not assumed: two consecutive runs scored identically.
+
+### The honesty panel, now quantified
+
+You asked for specific and quantified rather than a humble disclaimer, so I
+wrote `scripts/threshold-sweep.ts` (`npm run evals:sweep`) which re-applies the
+**real** gate at every value from 0.00 to 1.00 and reports which values still
+score 8/8. `applyGate` gained an optional threshold override for this; the app
+always uses the configured values. Measured:
+
+| Threshold | Configured | Scores 8/8 for any value in | Width |
+| --- | --- | --- | --- |
+| `minCoverage` | 0.30 | [0.26, 0.37] | 0.11 |
+| `minClassificationConfidence` | 0.55 | [0.00, 0.70] | 0.70 |
+| `minDraftConfidence` | 0.45 | [0.00, 0.89] | 0.89 |
+
+The sharp finding: **two of the three thresholds could be set to zero —
+disabling them entirely — and this eval set would still score 8/8.** So the
+score validates the coverage floor loosely and the other two not at all. That
+is on the page, with the numbers, next to the score. My earlier "0.25–0.38"
+claim was from memory and slightly wrong; the measured band is [0.26, 0.37].
+
+### Files touched
+
+| File | Why |
+| --- | --- |
+| `lib/metrics.ts` | **New.** Query constants + `loadMetrics()`. |
+| `app/metrics/page.tsx`, `app/metrics/loading.tsx` | **New** / replaced the not-built stub. |
+| `lib/evals/grade.ts` | **New.** The shared grader, one sentence per axis. |
+| `lib/evals/run.ts`, `lib/evals/load.ts` | **New.** Runner and page queries. |
+| `app/api/evals/run/route.ts` | **New.** No request body, so runs stay comparable. |
+| `app/evals/page.tsx`, `app/evals/loading.tsx` | **New** / replaced the stub. |
+| `components/RunEvalsButton.tsx` | **New.** Busy and error states, `router.refresh()`. |
+| `scripts/threshold-sweep.ts` | **New.** The measurement behind the honesty panel. |
+| `scripts/eval-local.ts` | Refactored onto the shared grader. |
+| `lib/agent/gate.ts` | Optional threshold override, for the sweep only. |
+| `db/schema.ts`, `drizzle/0002_eval_result_diagnostics.sql` | Five diagnostic columns. |
+| `app/inbox/[id]/page.tsx`, `app/inbox/[id]/not-found.tsx` | `generateMetadata`, better not-found page, corrected comment. |
+| `docs/ARCHITECTURE.md` | Measured bands, the 404 limit, two new table rows. 129 lines. |
+| `README.md` | Phases 5–6 done, `evals:sweep`, the 0002 migration note. |
+| `AGENTS.md` | Committed as generated by `next dev`. |
+
+### Verified, and what I did not verify
+
+Against the real Neon database: everything in the two sections above —
+approve, edit-then-approve, reject, the guards, thread creation, KB ingest,
+next-run citability, citation resolution, every metrics figure cross-checked
+against SQL, both evals empty states, two eval runs, a real regression and its
+recovery. Plus `tsc --noEmit` clean, `next build` clean with all 15 routes,
+`evals:local` 8/8 and `evals:sweep` reproducing the bands.
+
+Not verified: **the 404 status code is still wrong** (200), and I have not run
+anything under `LLM_PROVIDER=ANTHROPIC` — there is no API key here, so every
+measurement in this entry is MOCK. The database was reseeded at the end, so the
+live site starts at 15 threads, 6 documents, 20 chunks, 8 eval cases and **zero**
+eval runs: the evals page shows its real empty state until the button is pressed.
+
+### Commits in this entry
+
+```
+feat(metrics): page from real SQL aggregates, with the SQL on the page
+feat(db): diagnostic columns on eval_results (migration 0002)
+feat(evals): one grader, shared by the page and the CLI
+feat(evals): run the committed set and store every run
+feat(evals): scoreboard, run history, per-case diagnosis, honesty panel
+fix(inbox): better not-found page for an unknown thread, and the truth about its status code
+chore: commit AGENTS.md as generated by next dev
+docs: record the measured threshold bands and the 404 limit
+```

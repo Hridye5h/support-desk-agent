@@ -76,6 +76,8 @@ Every row is one file. Agent behaviour is data in `lib/config.ts`; the modules u
 | Classifier confidence steps | `lib/config.ts` | `CLASSIFIER_CONFIDENCE_BY_HITS`, `DRAFT_CONFIDENCE`. |
 | Urgency / sentiment wording signals | `lib/config.ts` | `HIGH_URGENCY_KEYWORDS`, `PROBLEM_KEYWORDS`, `SENSITIVE_KEYWORDS`, `NEGATIVE_KEYWORDS`, `POSITIVE_KEYWORDS`, `NEVER_LOW_URGENCY`. |
 | Prompts sent to a real model | `lib/agent/prompts.ts` | `CLASSIFY_SYSTEM`, `DRAFT_SYSTEM`, and the two user-prompt builders. MOCK does not use these. |
+| Add or change a metric | `lib/metrics.ts` | Add a query constant to `QUERIES`, run it in `loadMetrics()`, render it. The page shows the same constant it executed, so the SQL on screen cannot drift from the SQL run. |
+| Add an eval case | `seed/eval-cases.ts` | Append a case, then `npm run db:seed`. Grading rules themselves: `lib/evals/grade.ts`. |
 | Status pill colours / wording | `components/StatusBadge.tsx` | Presentation only — kept out of `lib/config.ts` on purpose. |
 
 ## Known limits
@@ -90,8 +92,15 @@ Things deliberately not built, and why.
   composer. It exists so the live URL and the evals work with zero secrets. Judge the
   agent's *quality* under `LLM_PROVIDER=ANTHROPIC`; judge its *plumbing* under MOCK.
 - **The eval set is 8 self-authored cases.** I wrote the MOCK rules and the cases in
-  the same session, so 8/8 measures internal consistency, not capability. The coverage
-  floor is only pinned to the band 0.25–0.38 by those cases and sits at 0.30.
+  the same session, so 8/8 measures internal consistency, not capability; its real
+  value is as a regression gate. `npm run evals:sweep` measures how little it pins
+  the thresholds: the coverage floor scores 8/8 anywhere in **[0.26, 0.37]**, and the
+  two confidence thresholds score 8/8 for **any** value in [0.00, 0.70] and
+  [0.00, 0.89] — both could be set to zero, disabling them, and this set would not
+  notice. The evals page says all of this next to the score.
+- **Nothing measures reply quality.** Tone, completeness and whether a customer would
+  actually be satisfied are unmeasured. The nearest real signal is how often a human
+  edits a draft before sending it.
 - **No auth, no multi-tenancy.** One fictional business, a demo-mode banner, nothing
   gated. Adding tenants would mean an `org_id` on every table and a session layer.
 - **The whole knowledge base is loaded into memory on every agent run.** Fine at tens
@@ -103,10 +112,18 @@ Things deliberately not built, and why.
   `scripts/seed.ts`, `createThreadAndRunAgent()` and `addKbDocument()` are multi-step
   and not atomic. Each is written so a partial failure leaves recoverable state (the
   thread exists at `new` and can be re-run) rather than silent corruption.
+- **An unknown thread id renders the right page with the wrong status code.**
+  `/inbox/<missing>` shows "No such thread" but returns HTTP **200**, not 404. The
+  route streams (the response carries `Transfer-Encoding: chunked`), so the status
+  line is committed before the database lookup finishes. Removing `loading.tsx`,
+  removing `force-dynamic`, and moving the lookup into `generateMetadata` were each
+  measured with `curl -D` and each still returned 200. A genuinely unmatched URL does
+  return a real 404.
 - **Re-running the agent inserts another draft** instead of superseding the old one.
   The history of what it proposed is part of the honest record; the UI shows the latest.
 - **No automated tests beyond `npm run evals:local`.** That script is the regression
   gate. There are no unit tests for `tokenize()` or `chunkDocument()`, which is the
   first thing I would add with more time.
-- **Metrics and Evals pages are not built** (Phases 5 and 6). Their routes exist so the
-  nav works and each says plainly that it is not built. No placeholder numbers anywhere.
+- **Median handle time is only meaningful for threads created through the form.**
+  Seeded threads carry backdated `created_at` values, so for those the figure measures
+  the age of the seeded message, not how long a human took. The card says so.

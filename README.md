@@ -64,6 +64,10 @@ lib/
   config.ts            EVERY tunable knob: taxonomy, keyword rules, gate
                        thresholds, risk rules, retrieval params, chunk size
   chunk.ts             deterministic KB chunker (shared by seed and the UI)
+  metrics.ts           the metrics page's SQL, as named query constants
+  evals/grade.ts       the grader, shared by the page and the CLI
+  evals/run.ts         runs the committed set and stores eval_runs/eval_results
+  evals/load.ts        the evals page's three queries
   review.ts            approve / reject — the only path to a sent reply
   inbox.ts             create a thread from the new-message form
   kb.ts                chunk and store a pasted KB document
@@ -114,8 +118,10 @@ npm run db:seed
 npm run dev
 ```
 
-If you set the database up before migration `0001`, re-run `npm run db:migrate` —
-it adds `drafts.resolution_note`, which the reject flow writes to.
+If you set the database up before migration `0002`, re-run `npm run db:migrate`.
+`0001` adds `drafts.resolution_note` (the reject flow writes to it) and `0002`
+adds the five `eval_results` columns that make a failing eval case diagnosable
+from the page.
 
 Then open <http://localhost:3000>. `LLM_PROVIDER=MOCK` is the default, so no API
 key is needed for anything, including the evals.
@@ -131,6 +137,7 @@ key is needed for anything, including the evals.
 | `npm run db:migrate` | Apply checked-in migrations to `DATABASE_URL` |
 | `npm run db:seed` | Load the Brewhaus demo data (safe to re-run) |
 | `npm run evals:local` | Run the committed eval set — no database, no API key |
+| `npm run evals:sweep` | Measure how tightly that set actually pins each gate threshold |
 
 ## Build status
 
@@ -141,7 +148,7 @@ key is needed for anything, including the evals.
 | 2 | Agent pipeline: classify → retrieve → draft → confidence gate | ✅ done |
 | 3 | Human review: approve / edit / reject + new-message form | ✅ done |
 | 4 | Knowledge page: paste KB text, chunk and store | ✅ done |
-| 5 | Metrics page: real SQL aggregates | ⬜ next |
+| 5 | Metrics page: real SQL aggregates | ✅ done |
 | 6 | Evals page: run the labeled set, scoreboard over time | ⬜ |
 | 7 | README polish, demo video | ⬜ |
 
