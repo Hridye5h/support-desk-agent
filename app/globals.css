@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* Tailwind v4 keeps its config in CSS. This is the whole design system:
+   a sans stack and one accent colour. Everything else uses Tailwind defaults. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --color-accent: oklch(0.55 0.15 250);
+}
+
+body {
+  font-family: var(--font-sans);
+}
