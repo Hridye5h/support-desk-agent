@@ -78,6 +78,7 @@ Every row is one file. Agent behaviour is data in `lib/config.ts`; the modules u
 | Prompts sent to a real model | `lib/agent/prompts.ts` | `CLASSIFY_SYSTEM`, `DRAFT_SYSTEM`, and the two user-prompt builders. MOCK does not use these. |
 | Add or change a metric | `lib/metrics.ts` | Add a query constant to `QUERIES`, run it in `loadMetrics()`, render it. The page shows the same constant it executed, so the SQL on screen cannot drift from the SQL run. |
 | Add an eval case | `seed/eval-cases.ts` | Append a case, then `npm run db:seed`. Grading rules themselves: `lib/evals/grade.ts`. |
+| Deployment region | `vercel.json` | `"regions"` — functions must run in the same region as the Neon project, or every query in the pipeline crosses an ocean. Measured: functions in `iad1` against a Singapore database made a 15-thread run take 18.4s; pinning `sin1` made the identical run 1.0s. |
 | Status pill colours / wording | `components/StatusBadge.tsx` | Presentation only — kept out of `lib/config.ts` on purpose. |
 
 ## Known limits

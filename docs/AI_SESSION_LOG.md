@@ -863,3 +863,98 @@ including this bug.
 ```
 docs: no relevance floor on citations, and why the stale-inbox bug is still open
 ```
+
+---
+
+## Entry #7 — The stale inbox was not a bug. The 18 seconds were.
+
+**Timestamp:** 2026-12-10
+
+**This entry supersedes the conclusion of entry #6.** That entry is left exactly
+as written, because the log is append-only and being wrong in it is part of the
+record.
+
+### My prompt (verbatim, abridged to the findings)
+
+```text
+Since your last entry, the stale-inbox bug was resolved — as not-a-bug — and the real cause was found and fixed.
+
+Before the fix, clicking "Run agent on 15 new" on production:
+  busy state cleared at 18369ms | UI updated at 19899ms
+
+So router.refresh() was always working — it lands ~1.5s after the POST resolves. The original bug report came from a screenshot taken in that 1.5-second gap. Your instinct that it wasn't the button and wasn't route config was right; the edge-caching hypothesis was never needed.
+
+Root cause of the 18 seconds: x-vercel-id returned bom1::iad1. Functions executed in Washington DC while the Neon project is in AWS ap-southeast-1 (Singapore), so every query in the pipeline crossed the Pacific — roughly 1.2s per thread. A second run with nothing to do took 1.1s, which ruled out cold start and isolated it to per-thread round trips.
+
+Fix: vercel.json pinning "regions": ["sin1"]. After deploying and confirming bom1::sin1:
+  POST done at 1031ms | UI updated at 1286ms
+An 18× improvement on the same operation.
+```
+
+### What I hypothesised, and what I could not measure
+
+I eliminated two things from the source and was right to: the button
+(`RunAgentButton.run()` and `RunEvalsButton.run()` are functionally identical)
+and route configuration (both pages `force-dynamic`, with no `revalidate`,
+`unstable_cache`, `fetchCache` or per-fetch cache option anywhere in the
+project). My remaining hypothesis was RSC payload caching at Vercel's edge.
+
+I could not test it. Every request I made to the deployment returned `302` to
+`vercel.com/sso-api` and ended at `vercel.com/login`, because Deployment
+Protection was on, so the only headers I ever measured belonged to the SSO gate
+rather than the application. I reported that honestly as "untested, not ruled
+out" — and then drew a conclusion that went further than my evidence: I called
+the stale inbox an open bug when what I actually had was an unexplained report
+and no measurements.
+
+### What the measurement showed
+
+Timed from inside an authenticated browser session:
+
+| | Before | After |
+| --- | --- | --- |
+| POST resolved / busy cleared | 18369 ms | 1031 ms |
+| UI updated | 19899 ms | 1286 ms |
+| Gap between the two | ~1.5 s | ~255 ms |
+
+**There was no stale-UI bug.** `router.refresh()` worked the whole time; it
+simply lands about 1.5 seconds after the POST resolves, and the original
+screenshot was taken inside that gap. The idle button label is what made the gap
+look like a finished operation — the button stops saying "Running…" when the
+POST resolves, not when the refreshed server render arrives.
+
+The real defect was the 18 seconds, and it was geography. `x-vercel-id` reported
+`bom1::iad1`: functions executing in Washington DC against a Neon project in
+`ap-southeast-1`, so every query in the pipeline crossed the Pacific — about
+1.2s per thread across 15 threads. A second run with nothing to do took 1.1s,
+which is what rules out cold start and pins it to per-thread round trips rather
+than per-request startup. `vercel.json` with `"regions": ["sin1"]` fixed it:
+same operation, 18× faster.
+
+The part worth keeping: this is the one hypothesis I never would have reached
+from the code, because nothing in the code is wrong. The HTTP driver choice is
+still right. What it changes is that **function/database co-location stops being
+a tuning detail and becomes correctness-adjacent**, because one query's latency
+multiplies by every step in the pipeline — exactly the shape of cost that
+disappears in local development, where both ends are on the same machine.
+
+### Reconciliation done in this entry
+
+- `docs/ARCHITECTURE.md` — new "where to change what" row: **deployment region →
+  `vercel.json`**, with both measured numbers. It was an undocumented knob.
+- `docs/PROBLEM.md` — one sentence added to the HTTP-driver tradeoff saying the
+  driver is sound but makes co-location correctness-adjacent, with the 1s → 18s
+  illustration.
+- I grepped `README.md` and all of `docs/` (excluding this log) for any surviving
+  claim that the stale inbox was an open bug or that production latency was
+  untested. **There were none** — that claim only ever existed in entry #6 and in
+  commit `238a652`'s message, both of which are immutable by design. Nothing else
+  needed correcting.
+- Entry #6 and commit `238a652` are left standing and now read as a superseded
+  conclusion, which is what the append-only rule is for.
+
+### Commits in this entry
+
+```
+docs: reconcile the stale-inbox report — not a bug, and the region fix that was
+```

@@ -99,7 +99,10 @@ instances: no pool to exhaust, no pooler to operate. The cost is no interactive
 transactions, so multi-step writes are not atomic. Each write path is therefore
 ordered so a partial failure leaves recoverable state — creating a thread stores
 the customer's message *before* running the agent, so a model failure leaves it
-in the inbox instead of losing it.
+in the inbox instead of losing it. The driver choice is sound, but it makes
+function/database co-location a correctness-adjacent concern rather than a tuning
+detail: per-query latency multiplies across the pipeline, so functions deployed
+in the wrong region turned a one-second operation into an eighteen-second one.
 
 **The label vocabulary lives in Postgres enums.** The database rejects a
 category the model invents, so metrics can never be skewed by a hallucinated
