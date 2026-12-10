@@ -209,3 +209,142 @@ feat(ui): app shell, four-tab nav, and an Inbox page backed by Postgres
 docs: README with architecture, data model and per-phase build status
 fix(seed): smaller retrieval chunks and a reachable grounding keyword
 ```
+
+---
+
+## Entry #2 — LLM adapter (Phase 1) and the agent pipeline (Phase 2)
+
+**Timestamp:** 2026-12-10
+
+### My prompt (verbatim)
+
+```text
+Yes, start
+```
+
+(In reply to my closing question at the end of entry #1: *"Want me to start Phases 1–2
+(the LLM adapter and the agent pipeline) now, in parallel, while you do the Neon and
+Vercel setup?"*)
+
+### What I did
+
+Built Phase 1 and Phase 2 end to end: one provider-agnostic LLM adapter with a
+deterministic MOCK provider and a real Claude provider, then the four-step agent
+pipeline (classify → retrieve → draft → gate), the API routes that run it, and the
+Inbox wiring that shows what it produced. Then measured it against the committed eval
+set and got 8/8 on all three axes.
+
+### Files touched
+
+| File | Why |
+| --- | --- |
+| `lib/vocab.ts` | **New.** The label vocabulary as `as const` tuples — one source of truth. |
+| `db/schema.ts` | Enums now take their values from `lib/vocab.ts`. SQL unchanged (verified). |
+| `lib/types.ts` | Derives the TS unions from `lib/vocab.ts` instead of from the Drizzle enums. |
+| `lib/llm.ts` | The single adapter: zod schemas, `LlmProvider` interface, `LlmError`, `getLlm()`. |
+| `lib/providers/mock.ts` | Deterministic rule-based provider (default). |
+| `lib/providers/anthropic.ts` | Real Claude provider via the official SDK + structured outputs. |
+| `lib/agent/prompts.ts` | Every prompt sent to a real model, in one reviewable file. |
+| `lib/agent/tokenize.ts` | Stopwords, a crude stemmer, tokenizer. |
+| `lib/agent/retrieve.ts` | BM25 retrieval + the `coverage` signal. Pure function. |
+| `lib/agent/gate.ts` | The confidence gate: risky intents + three thresholds. |
+| `lib/agent/pipeline.ts` | The four steps, pure with respect to the database. |
+| `lib/agent/run.ts` | The DB side: load, run the pipeline, write the draft, update the thread. |
+| `app/api/threads/[id]/run/route.ts` | POST — run the agent on one thread. |
+| `app/api/agent/run-new/route.ts` | POST — run the agent on every thread still at "new". |
+| `components/RunAgentButton.tsx` | Posts, then `router.refresh()` so the page re-reads Postgres. |
+| `components/DraftCard.tsx` | Draft, confidence, citations, and the held-for-a-human reason. |
+| `app/inbox/page.tsx` | Now loads the latest draft per thread and the chunk labels for citations. |
+| `scripts/eval-local.ts` | **New.** Runs the eval set with no database and no API key. |
+| `package.json` | Added `npm run evals:local`; added `@anthropic-ai/sdk` and `zod`. |
+
+### Decisions and tradeoffs
+
+- **Used the official `@anthropic-ai/sdk`, not raw `fetch`** — I had planned raw `fetch`
+  to avoid a dependency, and checked Anthropic's current API reference before writing
+  the provider. It is explicit that a TypeScript project should use the SDK, and that
+  the current default model is `claude-opus-5-5`. Both corrected. Overridable with
+  `ANTHROPIC_MODEL` if you want to trade quality for cost — that is your call, not mine.
+- **Structured outputs (`messages.parse` + `zodOutputFormat`) rather than asking for
+  JSON in the prompt.** The API constrains the response to the schema, so there is no
+  brittle "find the JSON in the prose" parsing to debug at 2am.
+- **MOCK is rule-based, not a canned lookup table.** The brief said "returns fixed
+  responses". Taken literally that breaks the live demo: a grader typing a new message
+  into the form would get a canned answer about someone else's order, and the eval set
+  would only be measuring whether I had hardcoded the answers. So MOCK is a keyword
+  classifier plus an extractive composer — deterministic (same input, byte-identical
+  output, no network) but it genuinely processes arbitrary input. It is labelled in the
+  file header as not being a language model, because it isn't one.
+- **No server-side refusal fallback; a refusal escalates to a human instead.**
+  Anthropic's reference recommends enabling `fallbacks` by default so a declined request
+  silently retries on another model. I deliberately did not: in a support desk, "the
+  model would not answer this" is exactly the signal that a person should look at it.
+  Retrying on a second model would discard that signal. The same applies to timeouts and
+  junk output — `lib/agent/pipeline.ts` catches every provider failure and escalates the
+  thread with the error as the reason, rather than returning a 500.
+- **Four independent gate reasons, not one blended score.** A single weighted number
+  lets a confident classifier mask the fact that retrieval found nothing, and it cannot
+  tell a reviewer *why* something was escalated. So: risky intent (refunds, legal),
+  coverage floor, classifier-confidence floor, draft-confidence floor — each producing a
+  sentence a human reads. Thresholds are exported as `GATE_THRESHOLDS` so the README and
+  the evals page can quote the real numbers.
+- **Refunds and legal escalate as policy, not as capability.** Even a perfect draft about
+  a refund is a decision about the company's money. Those keywords escalate regardless of
+  how confident the agent is.
+- **BM25 keyword retrieval, not embeddings.** No API key (so the demo and evals run with
+  zero secrets), fully deterministic (so an eval score means something), ~30 lines I can
+  explain. The tradeoff is real and worth saying out loud in the interview: BM25 matches
+  words, not meaning, so "my grinder is knackered" retrieves nothing where "broken"
+  would. That is precisely the case the gate catches.
+- **The pipeline is pure; only `run.ts` touches Postgres.** This is what lets
+  `scripts/eval-local.ts` score the *same code path* the Inbox uses against in-memory
+  fixtures, with no database at all — and it is what Phase 6's evals page will reuse.
+- **Re-running inserts a new draft row rather than overwriting.** What the agent proposed
+  is part of the honest record; the UI just shows the most recent one.
+- **Running the agent on an already-answered thread is refused.** It would move the thread
+  back to "drafted" while `answeredAt` stayed set, quietly corrupting median handle time.
+- **`run-new` is sequential, not `Promise.all`.** The Neon HTTP driver makes one request
+  per query; firing fifteen pipelines at once just invites rate limits.
+
+### Measured results
+
+`npm run evals:local` (provider MOCK, no database, no API key):
+
+```
+classification 8/8   grounding 8/8   escalation 8/8
+```
+
+**Two defects found by measuring rather than assuming:**
+
+1. **Retrieval ignored document titles.** Chunks store only body text, so a question about
+   "delivery" could not match a chunk that only ever says "shipping" — the topic lived in
+   the title `Shipping & Delivery`, which was never scored. Retrieval now scores
+   `title + "\n" + content` while still citing the chunk.
+2. **Singular/plural and verb endings broke matching.** `bags` vs `bag`, `arrives` vs
+   `arrived`, `shipping` vs `ship`, `deliveries` vs `delivery` were all distinct tokens,
+   which sank coverage on half the cases. Added a nine-line suffix stripper with a
+   doubled-consonant rule (`shipping` → `shipp` → `ship`). Not a real Porter stemmer, and
+   the header says so.
+
+**Honest caveat on 8/8, which I would rather say than have an interviewer find:** I wrote
+both the MOCK rules and the eval set in this same session, so this score measures internal
+consistency more than capability. Its real value is as a regression gate — it will catch me
+breaking retrieval in Phase 4. The number that would mean something is the same eval set
+run against `LLM_PROVIDER=ANTHROPIC`, which is one env var away and which I have not run,
+because it needs your API key.
+
+**Also weakly constrained:** with only 8 cases the coverage floor is pinned only to the band
+between 0.25 (the wholesale case, which must escalate) and 0.38 (the subscription case, which
+must not). It sits at 0.30. That is a 0.05 margin on one side — more eval cases would pin it
+down properly, and that is a real Phase 6 follow-up rather than a thing I have solved.
+
+### Commits in this entry
+
+```
+refactor(db): one source of truth for the label vocabulary
+feat(llm): provider-agnostic adapter with a deterministic MOCK provider
+feat(agent): BM25 retrieval, confidence gate, and the four-step pipeline
+feat(api): endpoints to run the agent on one thread or all new threads
+feat(ui): run-agent buttons and the draft card on the Inbox
+test(evals): local eval runner that needs no database and no API key
+```
