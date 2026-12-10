@@ -14,6 +14,7 @@ import { runPipeline } from "../lib/agent/pipeline";
 import type { KbChunk } from "../lib/agent/retrieve";
 import { chunkDocument } from "../lib/chunk";
 import { getLlm } from "../lib/llm";
+import { gradeCase } from "../lib/evals/grade";
 import { brewhausKb } from "../seed/brewhaus-kb";
 import { evalCaseSeed } from "../seed/eval-cases";
 
@@ -33,11 +34,10 @@ function inMemoryChunks(): KbChunk[] {
   return chunks;
 }
 
-const normalise = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
-
 async function main() {
   const chunks = inMemoryChunks();
-  const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
+  // The grader needs chunk text by id, to check what the draft actually cited.
+  const chunkTextById = new Map(chunks.map((chunk) => [chunk.id, chunk.content]));
   const llm = await getLlm();
 
   let classification = 0;
@@ -55,43 +55,28 @@ async function main() {
       chunks,
     });
 
-    const categoryOk =
-      result.classification.category === testCase.expectedCategory;
-    const urgencyOk = result.classification.urgency === testCase.expectedUrgency;
-    const classificationOk = categoryOk && urgencyOk;
+    // Graded by lib/evals/grade.ts — the SAME grader the "Run evals" button
+    // uses. Two graders would drift, and then neither score would mean anything.
+    const graded = gradeCase(testCase, result, chunkTextById);
 
-    const escalationOk = result.gate.needsHuman === testCase.expectsNeedsHuman;
+    if (graded.classification.pass) classification++;
+    if (graded.grounding.pass) grounding++;
+    if (graded.escalation.pass) escalation++;
 
-    // Grounding: every required keyword must appear in the combined text of
-    // the chunks the draft cited, whitespace normalised.
-    const citedText = normalise(
-      result.draft.citedChunkIds
-        .map((id) => byId.get(id)?.content ?? "")
-        .join(" "),
-    );
-    const missing = testCase.mustCiteKeywords.filter(
-      (keyword) => !citedText.includes(normalise(keyword)),
-    );
-    const groundingOk = missing.length === 0;
-
-    if (classificationOk) classification++;
-    if (groundingOk) grounding++;
-    if (escalationOk) escalation++;
-
-    const verdict = classificationOk && groundingOk && escalationOk ? "PASS" : "FAIL";
-    console.log(`${verdict}  ${testCase.slug}`);
+    console.log(`${graded.allPassed ? "PASS" : "FAIL"}  ${testCase.slug}`);
     console.log(
-      `      category=${result.classification.category}${categoryOk ? "" : ` (expected ${testCase.expectedCategory})`}` +
-        `  urgency=${result.classification.urgency}${urgencyOk ? "" : ` (expected ${testCase.expectedUrgency})`}`,
-    );
-    console.log(
-      `      coverage=${result.retrieval.coverage.toFixed(2)}  confidence=${result.confidence}` +
-        `  needsHuman=${result.gate.needsHuman}${escalationOk ? "" : ` (expected ${testCase.expectsNeedsHuman})`}` +
+      `      coverage=${result.retrieval.coverage.toFixed(2)}  confidence=${result.confidence.toFixed(2)}` +
         `  citations=${result.draft.citedChunkIds.length}`,
     );
-    if (missing.length > 0) {
-      console.log(`      missing keywords: ${JSON.stringify(missing)}`);
+    // On a failure, print the grader's own reason for each axis that failed.
+    for (const [axis, verdict] of [
+      ["classification", graded.classification],
+      ["grounding", graded.grounding],
+      ["escalation", graded.escalation],
+    ] as const) {
+      if (!verdict.pass) console.log(`      ${axis}: ${verdict.why}`);
     }
+
   }
 
   const total = evalCaseSeed.length;

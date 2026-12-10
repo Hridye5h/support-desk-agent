@@ -39,7 +39,14 @@ export function applyGate(args: {
   classification: Classification;
   draft: DraftResult;
   coverage: number;
+  /**
+   * Overrides the configured thresholds for a single call. Only
+   * scripts/threshold-sweep.ts passes this, to measure how tightly the eval
+   * set actually pins each threshold. The app always uses the configured values.
+   */
+  thresholds?: Partial<typeof GATE_THRESHOLDS>;
 }): GateDecision {
+  const thresholds = { ...GATE_THRESHOLDS, ...args.thresholds };
   const text = `${args.subject}\n${args.message}`.toLowerCase();
 
   for (const rule of RISK_RULES) {
@@ -48,7 +55,7 @@ export function applyGate(args: {
     }
   }
 
-  if (args.coverage < GATE_THRESHOLDS.minCoverage) {
+  if (args.coverage < thresholds.minCoverage) {
     return {
       needsHuman: true,
       reason: `Only ${Math.round(args.coverage * 100)}% of this question's terms appear in the knowledge base, so it is probably not covered. The agent will not guess at policy it cannot find.`,
@@ -57,7 +64,7 @@ export function applyGate(args: {
   }
 
   if (
-    args.classification.confidence < GATE_THRESHOLDS.minClassificationConfidence
+    args.classification.confidence < thresholds.minClassificationConfidence
   ) {
     return {
       needsHuman: true,
@@ -66,7 +73,7 @@ export function applyGate(args: {
     };
   }
 
-  if (args.draft.confidence < GATE_THRESHOLDS.minDraftConfidence) {
+  if (args.draft.confidence < thresholds.minDraftConfidence) {
     return {
       needsHuman: true,
       reason: `The draft is only ${Math.round(args.draft.confidence * 100)}% grounded — the retrieved excerpts do not really answer the question.`,

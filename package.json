@@ -10,7 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "evals:local": "tsx scripts/eval-local.ts"
+    "evals:local": "tsx scripts/eval-local.ts",
+    "evals:sweep": "tsx scripts/threshold-sweep.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
