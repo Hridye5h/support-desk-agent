@@ -3,7 +3,7 @@
  * exact instructions are reviewable in one place rather than scattered through
  * provider code. The MOCK provider does not use these — it has rules instead.
  */
-import { CATEGORIES } from "../vocab";
+import { CATEGORIES } from "../config";
 import type { ClassifyInput, DraftInput } from "../llm";
 
 export const CLASSIFY_SYSTEM = `You triage incoming customer emails for Brewhaus Coffee Co., a small online coffee roaster.

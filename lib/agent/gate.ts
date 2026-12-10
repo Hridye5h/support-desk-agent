@@ -9,50 +9,28 @@
  * Independent checks rather than one blended score on purpose: a single
  * weighted number lets a confident classifier hide the fact that retrieval
  * found nothing, and it cannot tell a reviewer *why* it was escalated.
+ *
+ * The thresholds and the risk rules are data, and live in lib/config.ts.
+ * This file is only the logic that applies them.
  */
+import { GATE_THRESHOLDS, RISK_RULES } from "../config";
 import type { Classification, DraftResult } from "../llm";
-
-/**
- * Exported so the README and the evals page can quote the real numbers instead
- * of describing them. Tuned against the committed eval set, not guessed.
- */
-export const GATE_THRESHOLDS = {
-  /** Below this share of the question's words found in the KB, we don't know. */
-  minCoverage: 0.3,
-  /** Below this, the classifier itself is unsure what kind of request this is. */
-  minClassificationConfidence: 0.55,
-  /** Below this, the draft is not actually grounded in anything. */
-  minDraftConfidence: 0.45,
-} as const;
-
-/**
- * Requests a human must handle regardless of how confident the agent is.
- * These are policy, not capability: even a perfect draft about a refund is a
- * decision about the company's money, which an agent does not get to make.
- */
-const RISKY_INTENTS: { keywords: string[]; reason: string }[] = [
-  {
-    keywords: [
-      "refund", "money back", "chargeback", "charge back", "reimburse",
-      "dispute the charge", "my bank", "store credit",
-    ],
-    reason:
-      "The customer is asking for money back. Refunds are a human decision, so the agent never sends these.",
-  },
-  {
-    keywords: [
-      "attorney", "lawyer", "solicitor", "legal action", "legal notice",
-      "formal notice", "lawsuit", "sue you", "small claims", "litigation",
-    ],
-    reason:
-      "The message uses legal language. Anything that could become a legal matter goes to a human unreviewed by the agent.",
-  },
-];
 
 export type GateDecision = {
   needsHuman: boolean;
   /** Null only when nothing tripped. */
   reason: string | null;
+  /**
+   * Which check fired, for the metrics and evals pages. "provider" is set by
+   * the pipeline rather than by this file: it means the model itself failed.
+   */
+  trippedBy:
+    | "risk"
+    | "coverage"
+    | "classification"
+    | "grounding"
+    | "provider"
+    | null;
 };
 
 export function applyGate(args: {
@@ -64,9 +42,9 @@ export function applyGate(args: {
 }): GateDecision {
   const text = `${args.subject}\n${args.message}`.toLowerCase();
 
-  for (const intent of RISKY_INTENTS) {
-    if (intent.keywords.some((keyword) => text.includes(keyword))) {
-      return { needsHuman: true, reason: intent.reason };
+  for (const rule of RISK_RULES) {
+    if (rule.keywords.some((keyword) => text.includes(keyword))) {
+      return { needsHuman: true, reason: rule.reason, trippedBy: "risk" };
     }
   }
 
@@ -74,6 +52,7 @@ export function applyGate(args: {
     return {
       needsHuman: true,
       reason: `Only ${Math.round(args.coverage * 100)}% of this question's terms appear in the knowledge base, so it is probably not covered. The agent will not guess at policy it cannot find.`,
+      trippedBy: "coverage",
     };
   }
 
@@ -83,6 +62,7 @@ export function applyGate(args: {
     return {
       needsHuman: true,
       reason: `The classifier is only ${Math.round(args.classification.confidence * 100)}% confident about what kind of request this is.`,
+      trippedBy: "classification",
     };
   }
 
@@ -90,8 +70,9 @@ export function applyGate(args: {
     return {
       needsHuman: true,
       reason: `The draft is only ${Math.round(args.draft.confidence * 100)}% grounded — the retrieved excerpts do not really answer the question.`,
+      trippedBy: "grounding",
     };
   }
 
-  return { needsHuman: false, reason: null };
+  return { needsHuman: false, reason: null, trippedBy: null };
 }

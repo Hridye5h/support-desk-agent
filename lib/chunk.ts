@@ -4,12 +4,18 @@
  * Deterministic and dependency-free: the same text always yields the same
  * chunks, which is what makes the evals reproducible. The rule is simple —
  * split on blank lines into paragraphs, then greedily pack paragraphs into
- * chunks of at most MAX_CHARS. A paragraph is never split in half, so a chunk
- * is always a complete, quotable unit of the policy it came from.
+ * chunks of at most CHUNKING.maxChars. A paragraph is never split in half, so a
+ * chunk is always a complete, quotable unit of the policy it came from.
+ *
+ * To change the chunk SIZE, edit CHUNKING in lib/config.ts.
+ * To change the chunking ALGORITHM, edit this function.
  */
-const MAX_CHARS = 380;
+import { CHUNKING } from "./config";
 
-export function chunkDocument(content: string, maxChars = MAX_CHARS): string[] {
+export function chunkDocument(
+  content: string,
+  maxChars: number = CHUNKING.maxChars,
+): string[] {
   const paragraphs = content
     .split(/\n\s*\n/)
     .map((p) => p.trim())

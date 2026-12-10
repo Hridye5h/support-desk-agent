@@ -30,11 +30,11 @@ import {
   THREAD_STATUSES,
   DRAFT_STATUSES,
   MESSAGE_ROLES,
-} from "../lib/vocab";
+} from "../lib/config";
 
 /* ------------------------------------------------------------------ enums */
 
-// The enum VALUES live in lib/vocab.ts; these lines only give them Postgres
+// The enum VALUES live in lib/config.ts; these lines only give them Postgres
 // names. Changing a value here is a migration, which is the point of keeping
 // the vocabulary in one place.
 export const categoryEnum = pgEnum("category", CATEGORIES);
@@ -144,6 +144,12 @@ export const drafts = pgTable(
     status: draftStatusEnum("status").notNull().default("pending"),
     /** The text a human approved or rewrote. Null while pending/rejected. */
     finalBody: text("final_body"),
+    /**
+     * Why a human rejected the draft, or that they edited it before sending.
+     * Kept separate from needsHumanReason so the gate's own reason is never
+     * overwritten — both are part of the record of what happened.
+     */
+    resolutionNote: text("resolution_note"),
     /** Which lib/llm.ts provider produced this: "MOCK" or "ANTHROPIC". */
     provider: text("provider").notNull(),
     latencyMs: integer("latency_ms"),

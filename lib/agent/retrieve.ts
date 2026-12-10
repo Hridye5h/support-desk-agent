@@ -13,6 +13,7 @@
  * This module is a pure function over an array of chunks — it never touches the
  * database — so it can be tested and tuned without a Postgres connection.
  */
+import { RETRIEVAL } from "../config";
 import { tokenize, uniqueTokens } from "./tokenize";
 
 export type KbChunk = {
@@ -40,15 +41,13 @@ export type RetrievalResult = {
   queryTerms: string[];
 };
 
-// Standard BM25 constants. k1 controls how fast term frequency saturates,
-// b how strongly long chunks are penalised. These are the usual defaults.
-const K1 = 1.5;
-const B = 0.75;
+// BM25 parameters and topK are data, and live in lib/config.ts.
+const { bm25K1: K1, bm25B: B } = RETRIEVAL;
 
 export function retrieve(
   query: string,
   chunks: KbChunk[],
-  topK = 3,
+  topK: number = RETRIEVAL.topK,
 ): RetrievalResult {
   const queryTerms = uniqueTokens(query);
   if (chunks.length === 0 || queryTerms.length === 0) {

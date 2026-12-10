@@ -13,7 +13,7 @@
  * `mustCiteKeywords` is checked against the combined TEXT of the cited chunks
  * (whitespace-normalised), not against chunk ids, since ids change on reseed.
  */
-import type { Category, Urgency } from "@/lib/types";
+import type { Category, Urgency } from "@/lib/config";
 
 export type SeedEvalCase = {
   slug: string;

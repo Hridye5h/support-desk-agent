@@ -13,7 +13,7 @@ import {
   type LlmProvider,
   type ProviderName,
 } from "../llm";
-import type { Category } from "../types";
+import type { Category } from "../config";
 import { applyGate, type GateDecision } from "./gate";
 import { retrieve, type KbChunk, type RetrievalResult } from "./retrieve";
 
@@ -95,6 +95,7 @@ export async function runPipeline(args: {
       ? {
           needsHuman: true,
           reason: `The agent failed on this message, so it was escalated. Details: ${failure}`,
+          trippedBy: "provider" as const,
         }
       : applyGate({
           subject: args.subject,

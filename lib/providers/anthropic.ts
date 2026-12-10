@@ -9,6 +9,7 @@
  * dynamic import in lib/llm.ts keeps the SDK out of the bundle otherwise.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { ANTHROPIC_DEFAULT_MODEL } from "../config";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import {
   classificationSchema,
@@ -29,7 +30,7 @@ import {
 
 // Overridable so a cost-conscious deployment can drop to a cheaper model
 // without touching code. Default is the current flagship.
-const MODEL = process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5";
+const MODEL = process.env.ANTHROPIC_MODEL ?? ANTHROPIC_DEFAULT_MODEL;
 
 export function anthropicProvider(): LlmProvider {
   if (!process.env.ANTHROPIC_API_KEY) {

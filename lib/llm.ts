@@ -17,8 +17,14 @@
  * confidence of 1.7, fails loudly here rather than corrupting the database.
  */
 import { z } from "zod";
-import { CATEGORIES, SENTIMENTS, URGENCIES } from "./vocab";
-import type { Category } from "./types";
+import {
+  CATEGORIES,
+  DEFAULT_PROVIDER,
+  SENTIMENTS,
+  URGENCIES,
+  type Category,
+  type ProviderName,
+} from "./config";
 import type { RetrievedChunk } from "./agent/retrieve";
 
 /* -------------------------------------------------------------------- errors */
@@ -65,9 +71,6 @@ export type DraftResult = z.infer<typeof draftSchema>;
 
 /* ---------------------------------------------------------------- interface */
 
-export const PROVIDER_NAMES = ["MOCK", "ANTHROPIC"] as const;
-export type ProviderName = (typeof PROVIDER_NAMES)[number];
-
 export type ClassifyInput = {
   subject: string;
   message: string;
@@ -81,6 +84,8 @@ export type DraftInput = {
   /** The chunks retrieval found, best first. May be empty. */
   chunks: RetrievedChunk[];
 };
+
+export type { ProviderName };
 
 export type LlmProvider = {
   readonly name: ProviderName;
@@ -98,7 +103,7 @@ export type LlmProvider = {
  * not pull the Anthropic SDK into the bundle at all.
  */
 export async function getLlm(): Promise<LlmProvider> {
-  const requested = (process.env.LLM_PROVIDER ?? "MOCK").toUpperCase();
+  const requested = (process.env.LLM_PROVIDER ?? DEFAULT_PROVIDER).toUpperCase();
 
   if (requested === "ANTHROPIC") {
     const { anthropicProvider } = await import("./providers/anthropic");
