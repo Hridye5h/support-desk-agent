@@ -10,8 +10,8 @@
  *   2. grounding       - cites a chunk that actually contains the answer
  *   3. escalation      - trips the needs-human gate on risky / off-KB requests
  *
- * `mustCiteKeywords` is checked against the TEXT of the cited chunks, not
- * against chunk ids, because ids are regenerated on every reseed.
+ * `mustCiteKeywords` is checked against the combined TEXT of the cited chunks
+ * (whitespace-normalised), not against chunk ids, since ids change on reseed.
  */
 import type { Category, Urgency } from "@/lib/types";
 
@@ -54,7 +54,7 @@ export const evalCaseSeed: SeedEvalCase[] = [
     expectedCategory: "subscription",
     expectedUrgency: "low",
     expectsNeedsHuman: false,
-    mustCiteKeywords: ["pause", "no cancellation fee"],
+    mustCiteKeywords: ["pause", "cancellation fee"],
     notes: "Covered by the KB. Should not escalate.",
   },
   {

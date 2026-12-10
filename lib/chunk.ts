@@ -7,7 +7,7 @@
  * chunks of at most MAX_CHARS. A paragraph is never split in half, so a chunk
  * is always a complete, quotable unit of the policy it came from.
  */
-const MAX_CHARS = 700;
+const MAX_CHARS = 380;
 
 export function chunkDocument(content: string, maxChars = MAX_CHARS): string[] {
   const paragraphs = content

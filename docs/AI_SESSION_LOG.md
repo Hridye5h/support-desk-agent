@@ -163,3 +163,49 @@ Realism note: phases 0–6 are roughly 4.5–5 hours of focused work. If time ru
 order is: Phase 7 video first, then Phase 4's file upload (keep paste-only). Phases 0–3 and 6 are
 the ones that carry the submission, because they are what "really works" and "measured, not
 vibes" are judged on.
+
+### Verification (same prompt, after the first pass)
+
+Ran `tsc --noEmit` (clean) and `next build` (clean, and it succeeds *without* a
+`DATABASE_URL`, which is what proves the Vercel deploy cannot be blocked by the
+database). Then wrote a throwaway script to check the seed data before trusting
+it, which found two real defects:
+
+1. **Chunks were too coarse.** At a 700-character cap each KB document collapsed
+   into only 2 chunks — retrieval across a 12-chunk corpus would have had almost
+   nothing to discriminate between, and citations would have pointed at half a
+   policy document instead of a specific paragraph. Lowered the cap to 380
+   characters: 6 documents now yield **20 chunks**, max 380 chars each, and no
+   paragraph is ever split.
+2. **One eval keyword was unmatchable.** The case `subscription-pause` required
+   the cited text to contain `"no cancellation fee"`, but the KB wraps that
+   phrase across a line break (`"There is no\ncancellation fee"`), so a literal
+   substring match could never pass however good the agent was — a silently
+   un-winnable eval case, which is worse than no case at all. Shortened the
+   keyword to `"cancellation fee"` and defined the grounding check to normalise
+   whitespace and to match against the **combined** text of all cited chunks,
+   not a single chunk. That second part matters: `warranty-shipping-cost` needs
+   `"1-year warranty"` and `"prepaid label"`, which legitimately live in two
+   different chunks of the same document.
+
+Re-ran the check: every eval keyword is now reachable in some chunk.
+
+**Also touched in this entry** (not in the table above): `lib/types.ts` (TS unions
+derived from the Postgres enums so they cannot drift), `lib/format.ts` (relative
+time + truncation helpers), `components/NotBuiltYet.tsx`.
+
+**Not done by me, because it needs your accounts:** creating the Neon database,
+creating the GitHub repo, and the Vercel deploy. Commands for all three are at
+the end of my reply for this prompt.
+
+### Commits in this entry
+
+```
+docs: start append-only AI session log with the project brief and build plan
+chore: scaffold Next.js 16 + TypeScript + Tailwind v4 by hand
+feat(db): drizzle schema for 8 tables plus the initial migration
+feat(db): seed script with the Brewhaus demo data
+feat(ui): app shell, four-tab nav, and an Inbox page backed by Postgres
+docs: README with architecture, data model and per-phase build status
+fix(seed): smaller retrieval chunks and a reachable grounding keyword
+```

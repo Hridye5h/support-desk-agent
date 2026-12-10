@@ -193,8 +193,9 @@ export const evalCases = pgTable(
     /** Whether the confidence gate is supposed to escalate this one. */
     expectsNeedsHuman: boolean("expects_needs_human").notNull().default(false),
     /**
-     * Grounding check: at least one cited chunk must contain every keyword
-     * here. Keywords, not chunk ids, because chunk ids change on every reseed.
+     * Grounding check: every keyword here must appear somewhere in the text of
+     * the chunks the draft cited. Keywords rather than chunk ids, because chunk
+     * ids are regenerated on every reseed. Matching normalises whitespace.
      */
     mustCiteKeywords: jsonb("must_cite_keywords")
       .$type<string[]>()
