@@ -1,0 +1,1 @@
+ALTER TABLE "drafts" ADD COLUMN "resolution_note" text;
