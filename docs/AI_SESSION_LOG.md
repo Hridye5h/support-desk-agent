@@ -802,3 +802,64 @@ begins. Not fixed, as instructed.
 ```
 docs: problem description, achievements, demo script, README accuracy pass
 ```
+
+---
+
+## Entry #6 — Citation relevance floor documented; stale-inbox bug NOT fixed
+
+**Timestamp:** 2026-12-10
+
+### My prompt (verbatim, abridged to the two tasks)
+
+```text
+Targeted unfreeze: one bug fix and one doc addition. Nothing else.
+
+## The bug — stale inbox after "Run agent on 15 new"
+Reproduced on the live production deployment [...] The writes were fine; the UI was stale.
+- router.refresh() is ALREADY called — components/RunAgentButton.tsx:37 — and /inbox is already force-dynamic.
+- The identical mechanism WORKS on /evals.
+Diagnose it, don't guess [...] verify the fix on the deployed URL, not just locally.
+
+## The doc addition — no relevance floor on citations
+[a shipping question cited a warranty chunk because retrieval returns the top 3 regardless of score]
+Add this to known limits [...] State the remedy you'd use without implementing it.
+```
+
+### Done
+
+`docs/ARCHITECTURE.md` now records the **no relevance floor on citations** limit,
+with the production example and the remedy I would use: a minimum BM25 score per
+chunk, or better, citing only chunks above a fraction of the top hit (~40%), so
+one strong match cannot drag two weak ones in with it. Not implemented.
+
+### NOT done — and what I found before I ran out of budget
+
+**The stale-inbox bug is not fixed.** I ruled out the two things the prompt
+ruled out, and confirmed from the source that the cause is not the button:
+`RunAgentButton.run()` and `RunEvalsButton.run()` are functionally identical
+(same `fetch` → `body.ok` check → `router.refresh()` → `setBusy(false)` in
+`finally`), and `app/inbox/page.tsx` and `app/evals/page.tsx` carry identical
+route config — both `export const dynamic = "force-dynamic"`, and there is no
+`revalidate`, `unstable_cache`, `fetchCache` or `next: {}` fetch option anywhere
+in `app/`, `lib/`, `db/` or `next.config.ts`. So the difference is not in route
+configuration either, which eliminates my leading hypothesis.
+
+**I could not measure the deployed behaviour at all, for a reason that matters
+more than the bug:** the production deployment is behind **Vercel
+Authentication**. Both `/inbox` and `/evals` return `302` to
+`https://vercel.com/sso-api?...`, and following the redirect ends at
+`vercel.com/login`. Every response carries `Cache-Control: no-store, max-age=0`
+and no `x-vercel-cache` header, because none of them is the app — they are all
+the SSO gate. That means the edge-caching hypothesis is untested, not excluded:
+I never received a single response from the application itself.
+
+It also means the submission's "live URL, no sign-in" requirement is currently
+**not met**. That has to be turned off in the Vercel project settings
+(Deployment Protection) before anything about the live URL can be verified,
+including this bug.
+
+### Commits in this entry
+
+```
+docs: no relevance floor on citations, and why the stale-inbox bug is still open
+```

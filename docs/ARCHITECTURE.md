@@ -121,6 +121,15 @@ Things deliberately not built, and why.
   return a real 404. **The remedy I would use:** check the thread's existence in
   `middleware.ts`, which runs before the streamed render begins, and rewrite to a
   path that genuinely 404s — diagnosed and deferred, not an open mystery.
+- **No relevance floor on citations.** `retrieve()` returns the top 3 chunks by
+  BM25 score regardless of how low that score is. Coverage gates *escalation*, but
+  nothing gates *inclusion*, so a weakly-related chunk is still cited and composed
+  into the reply. Seen in production: a shipping question ("tracking hasn't moved
+  since Thursday") ended with warranty-claim instructions, because citation [3] was
+  a Grinders & Equipment Warranty chunk. **The remedy I would use:** a minimum BM25
+  score per chunk, or better, cite only chunks scoring above a fraction of the top
+  hit (e.g. 40%), so a strong match does not drag two weak ones in with it.
+  Diagnosed, not implemented.
 - **Re-running the agent inserts another draft** instead of superseding the old one.
   The history of what it proposed is part of the honest record; the UI shows the latest.
 - **No automated tests beyond `npm run evals:local`.** That script is the regression
