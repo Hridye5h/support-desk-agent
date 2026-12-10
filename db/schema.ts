@@ -23,49 +23,26 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import {
+  CATEGORIES,
+  URGENCIES,
+  SENTIMENTS,
+  THREAD_STATUSES,
+  DRAFT_STATUSES,
+  MESSAGE_ROLES,
+} from "../lib/vocab";
 
 /* ------------------------------------------------------------------ enums */
 
-export const categoryEnum = pgEnum("category", [
-  "shipping",
-  "returns",
-  "billing",
-  "subscription",
-  "product",
-  "technical",
-  "wholesale",
-  "other",
-]);
-
-export const urgencyEnum = pgEnum("urgency", ["low", "normal", "high"]);
-
-export const sentimentEnum = pgEnum("sentiment", [
-  "positive",
-  "neutral",
-  "negative",
-]);
-
-/** Lifecycle of a customer thread as it moves through the pipeline. */
-export const threadStatusEnum = pgEnum("thread_status", [
-  "new", // arrived, agent has not run yet
-  "drafted", // agent produced a draft that a human can approve
-  "needs_human", // confidence gate tripped: a human must write this one
-  "answered", // a reply was approved and stored
-]);
-
-export const draftStatusEnum = pgEnum("draft_status", [
-  "pending",
-  "approved",
-  "edited",
-  "rejected",
-]);
-
-/** Who wrote a message: the customer, the agent, or a human operator. */
-export const messageRoleEnum = pgEnum("message_role", [
-  "customer",
-  "agent",
-  "human",
-]);
+// The enum VALUES live in lib/vocab.ts; these lines only give them Postgres
+// names. Changing a value here is a migration, which is the point of keeping
+// the vocabulary in one place.
+export const categoryEnum = pgEnum("category", CATEGORIES);
+export const urgencyEnum = pgEnum("urgency", URGENCIES);
+export const sentimentEnum = pgEnum("sentiment", SENTIMENTS);
+export const threadStatusEnum = pgEnum("thread_status", THREAD_STATUSES);
+export const draftStatusEnum = pgEnum("draft_status", DRAFT_STATUSES);
+export const messageRoleEnum = pgEnum("message_role", MESSAGE_ROLES);
 
 /* ----------------------------------------------------------- knowledge base */
 

@@ -1,26 +1,22 @@
 /**
- * Shared types for the classification vocabulary.
- *
- * Derived from the Postgres enums rather than re-declared, so the TypeScript
- * union and the database constraint can never drift apart.
+ * Shared types for the classification vocabulary, derived from lib/vocab.ts so
+ * the TypeScript unions and the Postgres enums cannot drift apart.
  */
 import {
-  categoryEnum,
-  urgencyEnum,
-  sentimentEnum,
-  threadStatusEnum,
-  draftStatusEnum,
-} from "@/db/schema";
+  CATEGORIES,
+  URGENCIES,
+  SENTIMENTS,
+  THREAD_STATUSES,
+  DRAFT_STATUSES,
+} from "./vocab";
 
-export type Category = (typeof categoryEnum.enumValues)[number];
-export type Urgency = (typeof urgencyEnum.enumValues)[number];
-export type Sentiment = (typeof sentimentEnum.enumValues)[number];
-export type ThreadStatus = (typeof threadStatusEnum.enumValues)[number];
-export type DraftStatus = (typeof draftStatusEnum.enumValues)[number];
+export type Category = (typeof CATEGORIES)[number];
+export type Urgency = (typeof URGENCIES)[number];
+export type Sentiment = (typeof SENTIMENTS)[number];
+export type ThreadStatus = (typeof THREAD_STATUSES)[number];
+export type DraftStatus = (typeof DRAFT_STATUSES)[number];
 
-export const CATEGORIES = categoryEnum.enumValues;
-export const URGENCIES = urgencyEnum.enumValues;
-export const SENTIMENTS = sentimentEnum.enumValues;
+export { CATEGORIES, URGENCIES, SENTIMENTS, THREAD_STATUSES, DRAFT_STATUSES };
 
 /** Human-readable labels for the category enum, used in the UI. */
 export const CATEGORY_LABELS: Record<Category, string> = {
