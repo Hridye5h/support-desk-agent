@@ -118,7 +118,9 @@ Things deliberately not built, and why.
   line is committed before the database lookup finishes. Removing `loading.tsx`,
   removing `force-dynamic`, and moving the lookup into `generateMetadata` were each
   measured with `curl -D` and each still returned 200. A genuinely unmatched URL does
-  return a real 404.
+  return a real 404. **The remedy I would use:** check the thread's existence in
+  `middleware.ts`, which runs before the streamed render begins, and rewrite to a
+  path that genuinely 404s — diagnosed and deferred, not an open mystery.
 - **Re-running the agent inserts another draft** instead of superseding the old one.
   The history of what it proposed is part of the honest record; the UI shows the latest.
 - **No automated tests beyond `npm run evals:local`.** That script is the regression

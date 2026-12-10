@@ -8,12 +8,19 @@ a human instead.
 
 Built for the Emergent 2027 Software Engineer internship assignment.
 
-- **Live URL:** _(added in Phase 0 once the first Vercel deploy is green)_
-- **AI build log:** [`docs/AI_SESSION_LOG.md`](docs/AI_SESSION_LOG.md) — the
-  full, append-only record of every prompt and decision in this build.
+- **Live URL:** _paste the Vercel production URL here_
+- **The problem and the design:** [`docs/PROBLEM.md`](docs/PROBLEM.md) — what
+  this is for, the pipeline, why a human stays in the loop, the tradeoffs, and
+  what the evals do and do not establish.
 - **Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — a request
   walkthrough naming every function in order, a "where to change what" table, and
   an honest list of what this does **not** do.
+- **AI build log:** [`docs/AI_SESSION_LOG.md`](docs/AI_SESSION_LOG.md) — the
+  full, append-only record of every prompt and decision in this build.
+- **Top three achievements:** [`docs/ACHIEVEMENTS.md`](docs/ACHIEVEMENTS.md) —
+  three things, with line-level links.
+- **Demo script:** [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) — a timestamped
+  2m40s walkthrough.
 
 ---
 
@@ -21,7 +28,7 @@ Built for the Emergent 2027 Software Engineer internship assignment.
 
 Three things make it more than a chat wrapper:
 
-1. **It is agentic.** A pipeline with real steps — classify, retrieve, draft,
+1. **It is agentic.** A pipeline with real steps — retrieve, classify, draft,
    gate — not one prompt.
 2. **It has a safety story.** A confidence gate escalates refunds, legal threats
    and anything the knowledge base does not cover to a human, who approves,
@@ -52,9 +59,13 @@ policy) so the escalation path has something real to catch.
 ```
 app/                   Next.js App Router pages (server components by default)
   inbox/               the inbox list — reads real rows from Postgres
-  knowledge/           KB documents and chunks          (Phase 4)
-  metrics/             SQL aggregates over threads      (Phase 5)
-  evals/               labeled test set + scoreboard    (Phase 6)
+  inbox/[id]/          thread detail: history, draft, inspectable citations
+  inbox/new/           the new customer message form
+  knowledge/           KB documents and chunks, paste-and-chunk form
+  metrics/             SQL aggregates over threads
+  evals/               labeled test set, scoreboard, honesty panel
+  api/                 route handlers for every write (run, approve, reject,
+                       create thread, add KB doc, run evals)
 components/            presentational React components
 db/
   schema.ts            Drizzle schema: 6 Postgres enums, 8 tables
@@ -76,14 +87,21 @@ lib/
   providers/anthropic.ts  real Claude via the official SDK + structured outputs
   agent/retrieve.ts    BM25 over kb_chunks, pure function
   agent/gate.ts        the confidence gate and its thresholds
-  agent/pipeline.ts    classify → retrieve → draft → gate (no database)
+  agent/pipeline.ts    retrieve → classify → draft → gate (no database)
   agent/run.ts         the database side: load, run, write the draft
   agent/prompts.ts     every prompt sent to a real model, in one file
 scripts/
   migrate.ts           apply checked-in migrations
   seed.ts              load the demo data
+  eval-local.ts        run the eval set with no database and no API key
+  threshold-sweep.ts   measure how tightly the eval set pins each threshold
 seed/                  the demo data itself, as plain data files
-docs/AI_SESSION_LOG.md append-only build log (graded deliverable)
+docs/
+  PROBLEM.md           the problem, the design, the tradeoffs, the limits
+  ARCHITECTURE.md      request walkthrough + where-to-change-what table
+  AI_SESSION_LOG.md    append-only build log (graded deliverable)
+  ACHIEVEMENTS.md      top three, with line-level links
+  DEMO_SCRIPT.md       timestamped walkthrough
 ```
 
 ### Data model
@@ -149,25 +167,30 @@ key is needed for anything, including the evals.
 | 3 | Human review: approve / edit / reject + new-message form | ✅ done |
 | 4 | Knowledge page: paste KB text, chunk and store | ✅ done |
 | 5 | Metrics page: real SQL aggregates | ✅ done |
-| 6 | Evals page: run the labeled set, scoreboard over time | ⬜ |
-| 7 | README polish, demo video | ⬜ |
+| 6 | Evals page: run the labeled set, scoreboard over time | ✅ done |
+| 7 | Problem description, achievements, demo script, README pass | ✅ done |
 
 Phases are tracked honestly: a row is only ✅ when the feature works end to end
-on the live URL. Routes for unbuilt phases exist so the nav is navigable, and
-each says plainly that it is not built — there are no placeholder buttons and no
-mock data anywhere in this app.
+against a real database. Every flow in phases 3–6 was exercised against Postgres
+and the resulting rows asserted, not just clicked through — see entry #4 of the
+build log, including the one bug that found and the two assertions that turned
+out to be my own mistakes. There is no placeholder UI and no mock data anywhere
+in this app. Still outstanding: the demo video, and the 404 status-code bug
+below.
 
 ## How the agent works
 
-Four steps, in `lib/agent/pipeline.ts`:
+Four steps, in `lib/agent/pipeline.ts`, in this order:
 
-1. **Classify** — category, urgency, sentiment, and the provider's own confidence
-   in those labels. The category is a Postgres enum, so an invented label is
-   rejected by the database.
-2. **Retrieve** — BM25 keyword ranking over `kb_chunks` (`lib/agent/retrieve.ts`),
+1. **Retrieve** — BM25 keyword ranking over `kb_chunks` (`lib/agent/retrieve.ts`),
    scoring each chunk's document title alongside its body. Returns the top 3 plus
    a **coverage** score: the share of the question's content words that appear in
-   those chunks. Not embeddings — no API key, fully deterministic, ~30 lines.
+   the knowledge base. Not embeddings — no API key, fully deterministic, ~30
+   lines. This runs first, and without the model, so a reviewer still gets the
+   relevant excerpts even when the provider fails.
+2. **Classify** — category, urgency, sentiment, and the provider's own confidence
+   in those labels. The category is a Postgres enum, so an invented label is
+   rejected by the database.
 3. **Draft** — a short reply grounded *only* in the retrieved excerpts, citing the
    `kb_chunks.id` of everything it used.
 4. **Gate** — four independent reasons to hand the thread to a human, each
@@ -180,7 +203,8 @@ Four steps, in `lib/agent/pipeline.ts`:
    | Unsure of the request | classifier confidence `< 0.55` |
    | Draft not grounded | draft confidence `< 0.45` |
 
-   The thresholds live in `GATE_THRESHOLDS` in `lib/agent/gate.ts`.
+   The thresholds and the risk rules live in `lib/config.ts` (`GATE_THRESHOLDS`,
+   `RISK_RULES`); `lib/agent/gate.ts` is only the logic that applies them.
 
 A provider that refuses, times out or returns unparseable output does **not** 500:
 the pipeline catches it and escalates the thread with the error as the reason. An
@@ -210,5 +234,22 @@ Two caveats I would rather state than have you find:
   internal consistency more than capability. Its real value is as a **regression
   gate**. The score that would mean something is the same set run against
   `LLM_PROVIDER=ANTHROPIC`.
-- With only 8 cases, the coverage floor is constrained to the band 0.25–0.38 and
-  sits at 0.30 — a 0.05 margin on one side. More cases would pin it down.
+- The set barely constrains the thresholds at all, and I measured exactly how
+  little with `npm run evals:sweep`, which re-applies the real gate at every
+  value from 0.00 to 1.00:
+
+  | Threshold | Configured | Scores 8/8 for any value in |
+  | --- | --- | --- |
+  | `minCoverage` | 0.30 | [0.26, 0.37] |
+  | `minClassificationConfidence` | 0.55 | [0.00, 0.70] |
+  | `minDraftConfidence` | 0.45 | [0.00, 0.89] |
+
+  Two of the three could be set to zero — disabling them — and this set would
+  still score 8/8. These numbers are printed on the evals page next to the score.
+
+**Known bug, diagnosed and deferred:** an unknown thread id (e.g. `/inbox/nope`)
+renders the correct "No such thread" page but returns **HTTP 200 instead of
+404**, because the route streams and the status line is committed before the
+database lookup finishes. Three attempted fixes were measured and none worked;
+the remedy is a middleware existence check. Details in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
