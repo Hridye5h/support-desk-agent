@@ -11,6 +11,9 @@ Built for the Emergent 2027 Software Engineer internship assignment.
 - **Live URL:** _(added in Phase 0 once the first Vercel deploy is green)_
 - **AI build log:** [`docs/AI_SESSION_LOG.md`](docs/AI_SESSION_LOG.md) — the
   full, append-only record of every prompt and decision in this build.
+- **Architecture:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — a request
+  walkthrough naming every function in order, a "where to change what" table, and
+  an honest list of what this does **not** do.
 
 ---
 
@@ -58,8 +61,12 @@ db/
   index.ts             getDb() — Neon HTTP client, throws a readable error
 drizzle/               checked-in SQL migrations + snapshots
 lib/
-  chunk.ts             deterministic KB chunker (shared by seed and upload)
-  types.ts             TS unions derived from the Postgres enums
+  config.ts            EVERY tunable knob: taxonomy, keyword rules, gate
+                       thresholds, risk rules, retrieval params, chunk size
+  chunk.ts             deterministic KB chunker (shared by seed and the UI)
+  review.ts            approve / reject — the only path to a sent reply
+  inbox.ts             create a thread from the new-message form
+  kb.ts                chunk and store a pasted KB document
   llm.ts               the single LLM adapter: interface, zod schemas, getLlm()
   providers/mock.ts    deterministic rule-based provider (the default)
   providers/anthropic.ts  real Claude via the official SDK + structured outputs
@@ -107,6 +114,9 @@ npm run db:seed
 npm run dev
 ```
 
+If you set the database up before migration `0001`, re-run `npm run db:migrate` —
+it adds `drafts.resolution_note`, which the reject flow writes to.
+
 Then open <http://localhost:3000>. `LLM_PROVIDER=MOCK` is the default, so no API
 key is needed for anything, including the evals.
 
@@ -129,9 +139,9 @@ key is needed for anything, including the evals.
 | 0 | Scaffold, data model, seed, app shell, first deploy | ✅ done |
 | 1 | `lib/llm.ts` adapter + deterministic MOCK provider | ✅ done |
 | 2 | Agent pipeline: classify → retrieve → draft → confidence gate | ✅ done |
-| 3 | Human review: approve / edit / reject + new-message form | ⬜ next |
-| 4 | Knowledge page: paste KB text, chunk and store | ⬜ |
-| 5 | Metrics page: real SQL aggregates | ⬜ |
+| 3 | Human review: approve / edit / reject + new-message form | ✅ done |
+| 4 | Knowledge page: paste KB text, chunk and store | ✅ done |
+| 5 | Metrics page: real SQL aggregates | ⬜ next |
 | 6 | Evals page: run the labeled set, scoreboard over time | ⬜ |
 | 7 | README polish, demo video | ⬜ |
 
