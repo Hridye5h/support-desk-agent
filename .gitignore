@@ -1,0 +1,19 @@
+# dependencies
+node_modules/
+
+# next.js build output
+.next/
+out/
+next-env.d.ts
+
+# environment — never commit real connection strings or API keys
+.env
+.env.local
+.env*.local
+
+# vercel
+.vercel/
+
+# typescript / editor
+*.tsbuildinfo
+.DS_Store
