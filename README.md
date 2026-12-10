@@ -126,7 +126,8 @@ hallucinated category.
 
 ## Running it locally
 
-You need Node 20+ and a free Neon project.
+You need **Node 20.9+** (Next 16's own requirement; verified on 24.16.0) and a
+free Neon project.
 
 ```powershell
 npm install
@@ -144,12 +145,31 @@ from the page.
 Then open <http://localhost:3000>. `LLM_PROVIDER=MOCK` is the default, so no API
 key is needed for anything, including the evals.
 
+To run the production build instead:
+
+```powershell
+npm run build
+npm start
+```
+
+`npm run build` does **not** need `DATABASE_URL` — every database-reading page is
+`force-dynamic`, so a missing connection string can never fail the deploy.
+
+**This path is verified, not assumed.** On 2026-12-10 I cloned this repo from
+GitHub into an empty directory and followed the five commands above exactly as
+written, with nothing cached: `npm install` 14s, `npm run db:migrate`,
+`npm run db:seed`, `npm run build` 17s, `npm start`. All six routes returned
+200 and served the real seeded rows. It ran clean first time. (`npm install`
+reports 4 moderate advisories from transitive dev dependencies; nothing is
+pinned to work around them.)
+
 ### Scripts
 
 | Command | Does |
 | --- | --- |
 | `npm run dev` | Dev server on :3000 |
 | `npm run build` | Production build |
+| `npm start` | Serve the production build on :3000 |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run db:generate` | Regenerate a migration from `db/schema.ts` |
 | `npm run db:migrate` | Apply checked-in migrations to `DATABASE_URL` |

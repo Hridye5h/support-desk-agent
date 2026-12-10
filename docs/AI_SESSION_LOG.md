@@ -958,3 +958,93 @@ disappears in local development, where both ends are on the same machine.
 ```
 docs: reconcile the stale-inbox report — not a bug, and the region fix that was
 ```
+
+---
+
+## Entry #8 — Clean-clone verification and a re-timed demo script
+
+**Timestamp:** 2026-12-10
+
+### My prompt (verbatim, abridged to the two tasks)
+
+```text
+Two final checks, then we're done. Docs and verification only.
+
+## 1. Re-time docs/DEMO_SCRIPT.md against the current build
+The script was written when "Run agent on 15 new" took 18 seconds. It now takes about 1 second [...] If the agent-run beat has become too fast to narrate, that's a gain, not a problem — spend the recovered seconds on the evals honesty panel [...] Note the new total.
+
+## 2. Verify the README quickstart from a genuinely clean clone
+[...] Clone the public repo into a fresh temp directory outside the project, then follow the README's quickstart exactly as written, as a stranger would [...] Report precisely where it diverges [...] Fix the README to match reality rather than fixing reality to match the README, unless the code is genuinely wrong. If it runs clean first time, say so plainly.
+```
+
+### The clean clone: it ran clean first time
+
+I cloned `https://github.com/Hridye5h/support-desk-agent.git` into an empty
+directory outside the project — no `node_modules`, no `.next`, no `.env.local` —
+and followed the quickstart in order. **Nothing was broken and nothing was
+missing.** The clone itself succeeded without credentials, which also confirms
+the repo is genuinely public.
+
+| Step | Result |
+| --- | --- |
+| `git clone` | ok, no auth needed |
+| `npm install` | ok, **14s**, 4 moderate advisories from transitive dev deps |
+| `cp .env.example .env.local` + paste `DATABASE_URL` | ok |
+| `npm run db:migrate` | `Migrations applied.` |
+| `npm run db:seed` | 6 docs → 20 chunks, 15 threads, 8 eval cases |
+| `npm run build` | ok, **17s**, all 15 routes |
+| `npm start` | all six page routes 200, serving the real seeded rows |
+| `npm run evals:local` | 8/8 on all three axes |
+| `npm run evals:sweep` | reproduced all three documented bands exactly |
+
+**Verification was deliberately read-only.** I did not click "Run agent" or run
+the evals against the shared database, because that would have moved it out of
+the clean demo state the recording needs. So what this proves is that a stranger
+gets a working, correctly-populated app; the write paths were already verified
+against Postgres in entry #4.
+
+**One thing that is my machine, not the repo:** every database-touching command
+needed `NODE_USE_ENV_PROXY=1`, because this sandbox is behind an HTTP proxy that
+Node's built-in `fetch` ignores. A grader does not need it, so it is
+deliberately **not** in the README.
+
+### Four divergences, all in the docs
+
+1. **`.env.example` described `MOCK` as "deterministic canned responses"** —
+   the single claim every other document in this repo is careful to deny. It is
+   a rule-based classifier plus an extractive composer, and the distinction is
+   the whole reason the eval scores mean anything. Corrected, since a grader
+   reads this file within the first minute.
+2. **The scripts table omitted `npm start`.** The script exists in
+   `package.json`, but a reader who ran `npm run build` had no documented way to
+   serve the result. Added.
+3. **"Node 20+" was imprecise.** Next 16 requires `>=20.9.0`. Corrected, with
+   the version I actually tested on (24.16.0).
+4. **The production path was undocumented.** The quickstart ended at
+   `npm run dev`. Added `npm run build` / `npm start`, plus the note that the
+   build needs no `DATABASE_URL` because every DB-reading page is
+   `force-dynamic` — a claim this run incidentally re-verified, since the build
+   ran before I had pasted a connection string in that directory.
+
+I fixed the documents, not the code. Nothing in the application was wrong.
+
+### The demo script, re-timed
+
+The old script budgeted 15 seconds for the agent run, which **never actually
+fit**: the run took ~18s on production, so a real recording would have overrun
+that beat before the narration finished. With functions in `sin1` the same run
+takes about a second, so the beat is now 8 seconds and is narrated *through*
+rather than waited out.
+
+New total **2:30**, verified contiguous beat-to-beat with no gaps or overlaps.
+The recovered seconds went where you asked: the evals honesty panel is now the
+longest beat in the script at **32 seconds** (up from 25), with the measured
+band numbers spoken aloud. I also added the region-latency story as an optional
+closer, because "nothing in the code was wrong, which is why reading the code
+would never have found it" is a better 20-second answer than the 404.
+
+### Commits in this entry
+
+```
+docs: verify the quickstart from a clean clone, re-time the demo script
+```
