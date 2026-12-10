@@ -228,6 +228,23 @@ export const evalResults = pgTable(
     escalationPass: boolean("escalation_pass").notNull(),
     /** Why it failed, in words, so the scoreboard is debuggable. */
     detail: text("detail"),
+
+    /*
+     * The five columns below exist so a failing case is diagnosable from the
+     * evals page alone, without re-running anything locally. A score with no
+     * way to inspect the failure is just a number.
+     */
+
+    /** What the agent actually wrote, verbatim. */
+    draftBody: text("draft_body"),
+    /** Share of the question's terms found in the KB — the gate's coverage signal. */
+    coverage: real("coverage"),
+    /** The pipeline's blended confidence for this case. */
+    confidence: real("confidence"),
+    /** Required keywords that were NOT in the cited text. [] on a grounding pass. */
+    missingKeywords: jsonb("missing_keywords").$type<string[]>().notNull().default([]),
+    /** The gate's own reason when it held the case for a human. */
+    gateReason: text("gate_reason"),
   },
   (t) => [index("eval_results_run_id_idx").on(t.runId)],
 );
