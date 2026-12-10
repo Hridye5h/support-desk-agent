@@ -1,7 +1,9 @@
-import { asc, desc } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { messages, threads } from "@/db/schema";
+import { drafts, kbChunks, kbDocuments, messages, threads } from "@/db/schema";
 import DbErrorNotice from "@/components/DbErrorNotice";
+import DraftCard, { type DraftView } from "@/components/DraftCard";
+import RunAgentButton from "@/components/RunAgentButton";
 import { relativeTime, truncate } from "@/lib/format";
 import { CATEGORY_LABELS } from "@/lib/types";
 
@@ -27,8 +29,9 @@ const STATUS_LABELS: Record<string, string> = {
 async function loadInbox() {
   const db = getDb();
 
-  // Two plain queries instead of one join with a window function: there are
-  // fifteen threads, and "fetch rows, build a Map" is code I can read out loud.
+  // Four plain queries and a few Maps instead of one query with window
+  // functions. At fifteen threads and twenty chunks the difference is noise,
+  // and "fetch rows, build a Map" is code I can read out loud.
   const threadRows = await db
     .select()
     .from(threads)
@@ -39,6 +42,20 @@ async function loadInbox() {
     .from(messages)
     .orderBy(asc(messages.createdAt));
 
+  const draftRows = await db
+    .select()
+    .from(drafts)
+    .orderBy(asc(drafts.createdAt));
+
+  const chunkRows = await db
+    .select({
+      id: kbChunks.id,
+      title: kbDocuments.title,
+      chunkIndex: kbChunks.chunkIndex,
+    })
+    .from(kbChunks)
+    .innerJoin(kbDocuments, eq(kbChunks.documentId, kbDocuments.id));
+
   const firstCustomerMessage = new Map<string, string>();
   for (const message of messageRows) {
     if (message.role === "customer" && !firstCustomerMessage.has(message.threadId)) {
@@ -46,29 +63,64 @@ async function loadInbox() {
     }
   }
 
-  return threadRows.map((thread) => ({
+  // Drafts are ordered oldest-first, so the last write for a thread wins —
+  // that is the most recent draft, which is the one the reviewer should see.
+  const latestDraft = new Map<string, DraftView>();
+  for (const draft of draftRows) {
+    latestDraft.set(draft.threadId, {
+      id: draft.id,
+      body: draft.body,
+      confidence: draft.confidence,
+      needsHuman: draft.needsHuman,
+      needsHumanReason: draft.needsHumanReason,
+      citations: draft.citations,
+      provider: draft.provider,
+      latencyMs: draft.latencyMs,
+    });
+  }
+
+  const chunkLabels = new Map<string, string>(
+    chunkRows.map((chunk) => [chunk.id, `${chunk.title} #${chunk.chunkIndex}`]),
+  );
+
+  const inbox = threadRows.map((thread) => ({
     ...thread,
     preview: firstCustomerMessage.get(thread.id) ?? "",
+    draft: latestDraft.get(thread.id) ?? null,
   }));
+
+  return { inbox, chunkLabels };
 }
 
 export default async function InboxPage() {
-  let inbox: Awaited<ReturnType<typeof loadInbox>>;
+  let data: Awaited<ReturnType<typeof loadInbox>>;
   try {
-    inbox = await loadInbox();
+    data = await loadInbox();
   } catch (error) {
     return <DbErrorNotice error={error} />;
   }
 
+  const { inbox, chunkLabels } = data;
+  const newCount = inbox.filter((thread) => thread.status === "new").length;
+
   return (
     <div>
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold tracking-tight">Inbox</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          {inbox.length} {inbox.length === 1 ? "thread" : "threads"} from
-          Postgres. Threads are unclassified until the agent pipeline runs on
-          them — that is Phase 2, not yet built.
-        </p>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Inbox</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            {inbox.length} {inbox.length === 1 ? "thread" : "threads"} from
+            Postgres. {newCount} not yet seen by the agent.
+          </p>
+        </div>
+        {newCount > 0 && (
+          <RunAgentButton
+            url="/api/agent/run-new"
+            label={`Run agent on ${newCount} new`}
+            busyLabel="Running…"
+            variant="primary"
+          />
+        )}
       </div>
 
       {inbox.length === 0 ? (
@@ -97,7 +149,7 @@ export default async function InboxPage() {
                 {truncate(thread.preview)}
               </p>
 
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span
                   className={`rounded px-2 py-0.5 text-xs font-medium ${
                     STATUS_STYLES[thread.status] ?? "bg-slate-100 text-slate-700"
@@ -115,7 +167,23 @@ export default async function InboxPage() {
                     urgency: {thread.urgency}
                   </span>
                 )}
+                {thread.sentiment && (
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                    {thread.sentiment}
+                  </span>
+                )}
+                {thread.status !== "answered" && (
+                  <RunAgentButton
+                    url={`/api/threads/${thread.id}/run`}
+                    label={thread.draft ? "Re-run agent" : "Run agent"}
+                    busyLabel="Running…"
+                  />
+                )}
               </div>
+
+              {thread.draft && (
+                <DraftCard draft={thread.draft} chunkLabels={chunkLabels} />
+              )}
             </li>
           ))}
         </ul>
