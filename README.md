@@ -60,8 +60,14 @@ drizzle/               checked-in SQL migrations + snapshots
 lib/
   chunk.ts             deterministic KB chunker (shared by seed and upload)
   types.ts             TS unions derived from the Postgres enums
-  llm.ts               the single LLM adapter                (Phase 1)
-  agent/               classify → retrieve → draft → gate    (Phase 2)
+  llm.ts               the single LLM adapter: interface, zod schemas, getLlm()
+  providers/mock.ts    deterministic rule-based provider (the default)
+  providers/anthropic.ts  real Claude via the official SDK + structured outputs
+  agent/retrieve.ts    BM25 over kb_chunks, pure function
+  agent/gate.ts        the confidence gate and its thresholds
+  agent/pipeline.ts    classify → retrieve → draft → gate (no database)
+  agent/run.ts         the database side: load, run, write the draft
+  agent/prompts.ts     every prompt sent to a real model, in one file
 scripts/
   migrate.ts           apply checked-in migrations
   seed.ts              load the demo data
@@ -114,15 +120,16 @@ key is needed for anything, including the evals.
 | `npm run db:generate` | Regenerate a migration from `db/schema.ts` |
 | `npm run db:migrate` | Apply checked-in migrations to `DATABASE_URL` |
 | `npm run db:seed` | Load the Brewhaus demo data (safe to re-run) |
+| `npm run evals:local` | Run the committed eval set — no database, no API key |
 
 ## Build status
 
 | Phase | What | Status |
 | --- | --- | --- |
 | 0 | Scaffold, data model, seed, app shell, first deploy | ✅ done |
-| 1 | `lib/llm.ts` adapter + deterministic MOCK provider | ⬜ next |
-| 2 | Agent pipeline: classify → retrieve → draft → confidence gate | ⬜ |
-| 3 | Human review: approve / edit / reject + new-message form | ⬜ |
+| 1 | `lib/llm.ts` adapter + deterministic MOCK provider | ✅ done |
+| 2 | Agent pipeline: classify → retrieve → draft → confidence gate | ✅ done |
+| 3 | Human review: approve / edit / reject + new-message form | ⬜ next |
 | 4 | Knowledge page: paste KB text, chunk and store | ⬜ |
 | 5 | Metrics page: real SQL aggregates | ⬜ |
 | 6 | Evals page: run the labeled set, scoreboard over time | ⬜ |
@@ -132,3 +139,59 @@ Phases are tracked honestly: a row is only ✅ when the feature works end to end
 on the live URL. Routes for unbuilt phases exist so the nav is navigable, and
 each says plainly that it is not built — there are no placeholder buttons and no
 mock data anywhere in this app.
+
+## How the agent works
+
+Four steps, in `lib/agent/pipeline.ts`:
+
+1. **Classify** — category, urgency, sentiment, and the provider's own confidence
+   in those labels. The category is a Postgres enum, so an invented label is
+   rejected by the database.
+2. **Retrieve** — BM25 keyword ranking over `kb_chunks` (`lib/agent/retrieve.ts`),
+   scoring each chunk's document title alongside its body. Returns the top 3 plus
+   a **coverage** score: the share of the question's content words that appear in
+   those chunks. Not embeddings — no API key, fully deterministic, ~30 lines.
+3. **Draft** — a short reply grounded *only* in the retrieved excerpts, citing the
+   `kb_chunks.id` of everything it used.
+4. **Gate** — four independent reasons to hand the thread to a human, each
+   producing a sentence the reviewer reads:
+
+   | Reason | Trigger |
+   | --- | --- |
+   | Risky intent | Refund / money-back / chargeback language, or legal language. **Policy, not capability** — a draft about the company's money is a human decision regardless of confidence. |
+   | Not in the knowledge base | `coverage < 0.30` |
+   | Unsure of the request | classifier confidence `< 0.55` |
+   | Draft not grounded | draft confidence `< 0.45` |
+
+   The thresholds live in `GATE_THRESHOLDS` in `lib/agent/gate.ts`.
+
+A provider that refuses, times out or returns unparseable output does **not** 500:
+the pipeline catches it and escalates the thread with the error as the reason. An
+agent that cannot answer is exactly the case a human should see.
+
+### The LLM adapter
+
+`lib/llm.ts` is the only module the app imports to reach a model. A provider
+implements two methods — `classify` and `draft` — and every return value is parsed
+through a zod schema before it leaves the module.
+
+| Provider | Needs a key | Deterministic | What it is |
+| --- | --- | --- | --- |
+| `MOCK` (default) | no | yes | A keyword classifier plus an extractive composer. **Not a language model**, and the file header says so. It is not a canned lookup table either — it processes arbitrary input, so a brand-new message typed in a live demo still works. |
+| `ANTHROPIC` | `ANTHROPIC_API_KEY` | no | Claude via the official SDK, using structured outputs. Defaults to `claude-opus-5-5`; override with `ANTHROPIC_MODEL`. |
+
+### Measured eval scores
+
+```
+$ npm run evals:local
+provider MOCK  |  classification 8/8  grounding 8/8  escalation 8/8
+```
+
+Two caveats I would rather state than have you find:
+
+- I wrote both the MOCK rules and the eval set in the same session, so 8/8 measures
+  internal consistency more than capability. Its real value is as a **regression
+  gate**. The score that would mean something is the same set run against
+  `LLM_PROVIDER=ANTHROPIC`.
+- With only 8 cases, the coverage floor is constrained to the band 0.25–0.38 and
+  sits at 0.30 — a 0.05 margin on one side. More cases would pin it down.
