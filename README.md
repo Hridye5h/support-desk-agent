@@ -8,7 +8,7 @@ a human instead.
 
 Built for the Emergent 2027 Software Engineer internship assignment.
 
-- **Live URL:** _paste the Vercel production URL here_
+- **Live URL:** <https://support-desk-agent-hridyesh-s-projects.vercel.app>
 - **The problem and the design:** [`docs/PROBLEM.md`](docs/PROBLEM.md) — what
   this is for, the pipeline, why a human stays in the loop, the tradeoffs, and
   what the evals do and do not establish.
